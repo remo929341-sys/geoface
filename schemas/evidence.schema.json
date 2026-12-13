@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://geolook.local/schemas/evidence.schema.json",
+  "title": "Evidence",
+  "description": "GeoLook V1.2 证据模型：从 AI 回答中提取、可追溯到原始回答的结构化证据。字段按 V1.2 第 7.5 节定义。",
+  "type": "object",
+  "required": [
+    "evidence_id",
+    "sample_id",
+    "evidence_type",
+    "content",
+    "source_url",
+    "evidence_grade",
+    "confidence",
+    "created_at"
+  ],
+  "properties": {
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^evidence_[0-9a-f]{16}$",
+      "description": "证据唯一标识"
+    },
+    "sample_id": {
+      "type": "string",
+      "pattern": "^sample_[0-9a-f]{16}$",
+      "description": "所属样本，必须能关联回 sample"
+    },
+    "evidence_type": {
+      "type": "string",
+      "description": "证据类型，当前实现为 citation（引用）"
+    },
+    "content": {
+      "type": "string",
+      "description": "证据原文或摘要"
+    },
+    "source_url": {
+      "type": "string",
+      "description": "证据来源链接"
+    },
+    "source_name": {
+      "type": "string",
+      "description": "来源名称，可选"
+    },
+    "evidence_grade": {
+      "type": "string",
+      "enum": ["A", "B", "C", "D", "E"],
+      "description": "证据等级，按 V1.2 第 9.4 节定义"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "结构化提取置信度，初始为 0.0，由分析器更新"
+    },
+    "created_at": {
+      "type": "string",
+      "description": "证据生成时间"
+    }
+  },
+  "additionalProperties": true
+}

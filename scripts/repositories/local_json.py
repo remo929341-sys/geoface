@@ -85,6 +85,13 @@ class LocalEvidenceRepository:
     def hash_of(self, path: Path) -> str:
         return storage.sha256_file(path)
 
+    def append(self, slug: str, date: str, rows: list[dict]) -> None:
+        """V1.2 阶段 3：结构化 Evidence 落到 work/<slug>/evidence/<date>.jsonl。"""
+        storage.append_jsonl(self._resolver.project_file(slug, f"evidence/{date}.jsonl"), rows)
+
+    def read(self, slug: str, date: str) -> list[dict]:
+        return storage.read_jsonl(self._resolver.project_file(slug, f"evidence/{date}.jsonl"))
+
 
 class LocalAnnotationRepository:
     def __init__(self, root: Path | None = None):

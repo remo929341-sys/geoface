@@ -347,8 +347,14 @@ def cmd_lint(a):
 
 
 def cmd_verify(a):
+    import json
     import verify
 
+    if getattr(a, "data", False):
+        # V1.2 阶段 3：只读数据质量校验，不重抓、不回写工单
+        report = verify.check_data(a.slug, getattr(a, "date", None) or None)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return report
     verify.run(a.slug, recrawl=not a.no_recrawl)
 
 
@@ -587,6 +593,9 @@ def main():
     s.add_argument("--slug", required=True)
     s.add_argument("--no-recrawl", action="store_true", dest="no_recrawl",
                    help="用现有 audit 结果验收，不重新抓站")
+    s.add_argument("--data", action="store_true",
+                   help="改为只读校验样本/证据数据质量（不重抓、不回写工单）")
+    s.add_argument("--date", help="只校验指定日期 YYYY-MM-DD，默认全部")
     s.set_defaults(func=cmd_verify)
 
     s = sub.add_parser("deliver", help="打包客户交付物")

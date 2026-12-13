@@ -664,6 +664,49 @@ def make_sample(*, platform: str, question_id, question: str, answer: str,
     }
 
 
+def make_evidence(sample: dict, citation: dict) -> dict:
+    """从样本引用构造结构化 Evidence（V1.2 7.5）。纯函数，不写文件。
+
+    evidence_grade 初始 B（公开来源），由后续分析器升级/降级并留审核记录；
+    confidence 初始 0.0，代表尚未经过结构化校验，不是「已确认可信」。
+    """
+    c = citation if isinstance(citation, dict) else {}
+    return {
+        "evidence_id": "evidence_" + uuid.uuid4().hex[:16],
+        "sample_id": sample.get("sample_id", ""),
+        "evidence_type": "citation",
+        "content": str(c.get("snippet") or c.get("content") or c.get("text") or "")[:2000],
+        "source_url": str(c.get("url") or c.get("link") or "")[:500],
+        "source_name": str(c.get("title") or c.get("name") or "")[:200],
+        "evidence_grade": "B",
+        "confidence": 0.0,
+        "created_at": G.now_iso(),
+    }
+
+
+def store_evidence(slug: str, rows: list[dict], repo=None) -> int:
+    """把本次新增样本里的引用结构化为 Evidence 并按日期追加落盘。
+
+    纯新增：不改样本、不覆盖历史证据文件。旧格式样本（无 sample_id）跳过，
+    不给历史数据凭空造证据。repo 参数供测试注入，默认走本地 Repository。
+    """
+    from repositories.local_json import LocalEvidenceRepository
+
+    repo = repo or LocalEvidenceRepository()
+    by_date: dict[str, list[dict]] = {}
+    for r in rows:
+        if not r.get("sample_id"):
+            continue
+        for c in r.get("citations") or []:
+            ev = make_evidence(r, c)
+            if not ev["source_url"]:
+                continue
+            by_date.setdefault(r.get("date") or G.today(), []).append(ev)
+    for date, evidences in by_date.items():
+        repo.append(slug, date, evidences)
+    return sum(len(v) for v in by_date.values())
+
+
 def run(slug: str, platforms: list[str] | None = None, repeat: int = 1, limit: int | None = None) -> dict:
     cfg = G.load_config(slug)
     if not cfg.get("questions"):
@@ -760,6 +803,7 @@ def run(slug: str, platforms: list[str] | None = None, repeat: int = 1, limit: i
 
     all_rows = dedup_rows(G.read_jsonl(path))
     ok_rows = [r for r in all_rows if r.get("ok")]
+    store_evidence(slug, rows)  # 只结构化本次新增样本的引用，不重复处理历史
     metrics = {
         "slug": slug, "date": G.today(), "generated_at": G.now_iso(),
         "question_count": len(cfg.get("questions", [])), "sample_count": len(all_rows),
@@ -973,6 +1017,7 @@ def store_manual_rows(slug: str, cfg: dict, rows: list[dict]) -> dict:
     pdir = G.project_dir(slug)
     path = pdir / "samples" / f"{G.today()}.jsonl"
     G.write_jsonl(path, G.read_jsonl(path) + rows)
+    store_evidence(slug, rows)  # 只结构化本次导入样本的引用
     all_rows = [r for r in dedup_rows(G.read_jsonl(path)) if r.get("ok")]
     metrics = {
         "slug": slug, "date": G.today(), "generated_at": G.now_iso(),

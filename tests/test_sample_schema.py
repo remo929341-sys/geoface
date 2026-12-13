@@ -131,6 +131,7 @@ class _TmpProject(unittest.TestCase):
             mock.patch.object(S.G, "load_config", return_value=dict(CFG)),
             mock.patch.object(S.G, "project_lock", return_value=nullcontext()),
             mock.patch.object(S, "confirm_competitors"),
+            mock.patch.object(S, "store_evidence", return_value=0),
         )
 
     def _enter(self):

@@ -223,6 +223,93 @@ def check(task: dict, audit: dict, metrics: dict) -> tuple[bool | None, str, dic
     return None, f"未知检查器 `{expr}`", None
 
 
+# ---- V1.2 阶段 3：数据质量校验（14.7）----
+# 纯只读，不改工单、不改样本、不覆盖任何业务数据。
+_SAMPLE_REQUIRED = ("sample_id", "raw_answer", "answer_hash", "sampled_at",
+                    "platform", "question_id", "status")
+_META_FIELDS = ("sampling_method", "sample_mode", "evidence_level", "terminal")
+
+
+def check_data(slug: str, date: str | None = None) -> dict:
+    """校验项目结构、样本字段、元数据、原始回答哈希、证据关联。
+
+    date 为 None 时校验全部日期，否则只校验 samples/<date>.jsonl 与
+    evidence/<date>.jsonl。旧格式样本（无 raw_answer）标记 warn 而非 error，
+    保证三个历史项目仍可通过结构校验。
+    """
+    import sample as S
+    from core import storage
+
+    pdir = G.project_dir(slug)
+    issues: list[dict] = []
+
+    def add(level: str, check: str, detail: str) -> None:
+        issues.append({"level": level, "check": check, "detail": detail})
+
+    # 1. 项目结构
+    if not pdir.exists():
+        add("error", "structure", f"项目目录不存在：{pdir}")
+    for rel in ("geo.json", "samples"):
+        if not (pdir / rel).exists():
+            add("error", "structure", f"缺少 {rel}")
+
+    # 2/3/4. 样本字段、元数据完整性、原始回答哈希
+    sfiles = sorted((pdir / "samples").glob("*.jsonl")) if (pdir / "samples").exists() else []
+    samples: list[dict] = []
+    sample_ids: set[str] = set()
+    for f in sfiles:
+        if date and f.stem != date:
+            continue
+        for i, r in enumerate(storage.read_jsonl(f)):
+            loc = f"{f.name}:{i + 1}"
+            samples.append(r)
+            if r.get("sample_id"):
+                sample_ids.add(r["sample_id"])
+            if r.get("raw_answer") is None:
+                add("warn", "legacy", f"{loc} 旧格式样本（无 raw_answer），跳过哈希校验")
+                continue
+            for k in _SAMPLE_REQUIRED:
+                if not r.get(k):
+                    add("error", "sample_field", f"{loc} 缺少样本字段 {k}")
+            for k in _META_FIELDS:
+                if not r.get(k):
+                    add("error", "metadata", f"{loc} 缺少元数据 {k}")
+            if r.get("sampling_method") not in S._SAMPLE_MODES:
+                add("error", "metadata", f"{loc} 非法采样方式 {r.get('sampling_method')!r}")
+            if r.get("status") not in ("collected", "failed"):
+                add("error", "metadata", f"{loc} 非法状态 {r.get('status')!r}")
+            ok, why = S.verify_sample(r)
+            if not ok:
+                add("error", "answer_hash", f"{loc} 原始回答校验失败：{why}")
+
+    # 5. 证据关联：每条 Evidence 必须能关联回本次校验范围内的样本
+    ev_dir = pdir / "evidence"
+    ev_files = sorted(ev_dir.glob("*.jsonl")) if ev_dir.exists() else []
+    ev_count = 0
+    for f in ev_files:
+        if date and f.stem != date:
+            continue
+        for i, ev in enumerate(storage.read_jsonl(f)):
+            ev_count += 1
+            loc = f"{f.name}:{i + 1}"
+            if ev.get("sample_id") not in sample_ids:
+                add("error", "evidence_link", f"{loc} 证据 sample_id 无法关联到样本")
+            if not ev.get("source_url"):
+                add("error", "evidence_field", f"{loc} 证据缺少 source_url")
+            if ev.get("evidence_grade") not in ("A", "B", "C", "D", "E"):
+                add("error", "evidence_field", f"{loc} 非法 evidence_grade")
+
+    return {
+        "slug": slug, "date": date or "all", "checked_at": G.now_iso(),
+        "sample_count": len(samples), "evidence_count": ev_count,
+        "issue_count": len(issues),
+        "error_count": sum(1 for x in issues if x["level"] == "error"),
+        "warn_count": sum(1 for x in issues if x["level"] == "warn"),
+        "issues": issues[:200],
+        "passed": not any(x["level"] == "error" for x in issues),
+    }
+
+
 def run(slug: str, recrawl: bool = True) -> dict:
     pdir = G.project_dir(slug)
     if recrawl:
