@@ -13,12 +13,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlparse
@@ -573,6 +575,95 @@ def confirm_competitors(slug: str, rows: list[dict]):
 # ------------------------------------------------------------ 命令
 
 
+# ---------------------------------------------------------------- 统一样本结构（V1.2 阶段 3）
+
+_SAMPLE_MODES = ("api", "manual", "extension")
+
+
+def sample_hash(answer: str) -> str:
+    """原始回答的 SHA256。只针对原文，分析结果变化不影响它。"""
+    return hashlib.sha256((answer or "").encode("utf-8")).hexdigest()
+
+
+def verify_sample(sample: dict) -> tuple[bool, str]:
+    """校验原始回答未被改写。返回 (是否一致, 说明)。
+
+    raw_answer 与兼容字段 answer 任一被改动，或哈希不匹配，都会判定失败。
+    """
+    raw = sample.get("raw_answer")
+    if raw is None:
+        return False, "缺少 raw_answer"
+    expected = sample.get("answer_hash")
+    if not expected:
+        return False, "缺少 answer_hash"
+    if sample.get("answer") != raw:
+        return False, "answer 与 raw_answer 不一致"
+    return (True, "ok") if sample_hash(raw) == expected else (False, "answer_hash 不匹配")
+
+
+def make_sample(*, platform: str, question_id, question: str, answer: str,
+                sample_mode: str = "api", terminal: str | None = None,
+                session_mode: str | None = None, round: int = 1,
+                ok: bool = True, error: str | None = None,
+                citations: list | None = None, brand_in_question: bool = False,
+                search_enabled: bool | None = None, page_url: str | None = None,
+                elapsed_ms: int | None = None, platform_name: str | None = None) -> dict:
+    """构造样本记录：所有采样入口共用，保证结构统一、原始回答只读保存。
+
+    V1.2 7.4 / 9.2 约束：
+      - sample_id 每次采样唯一；重新采样生成新 ID，不覆盖历史回答。
+      - raw_answer 保存原文；answer 是旧版兼容别名（同值），两者不得被分析流程改写。
+      - answer_hash 用于原文完整性校验；verify_sample() 可复核。
+      - sampled_at/status/sampling_method 为规范字段；date/ts/ok/sample_mode 为
+        旧字段兼容别名，下游代码（analytics/report/dashboard）无需改动。
+      - 新字段只增不删，三个旧项目的历史样本仍可正常读取。
+    """
+    mode = sample_mode if sample_mode in _SAMPLE_MODES else "manual"
+    sess = session_mode if session_mode in SESSION_MODES else None
+    raw = "" if answer is None else str(answer)
+    ts = G.now_iso()
+    ok = bool(ok)
+
+    if sess:
+        session_label = SESSION_MODES[sess][0]
+        evidence = SESSION_MODES[sess][1]
+    elif mode == "api":
+        session_label, evidence = None, "B_api_可复现"
+    else:
+        session_label, evidence = None, "A_人工真实样本"
+
+    if search_enabled is None:
+        search_enabled = bool(PROVIDERS.get(platform, {}).get("search", mode != "api"))
+
+    return {
+        "sample_id": "sample_" + uuid.uuid4().hex[:16],
+        # 采样时间：规范名 + 旧兼容名
+        "sampled_at": ts, "date": G.today(), "ts": ts,
+        # 平台与问题
+        "platform": platform,
+        "platform_name": platform_name or PROVIDERS.get(platform, {}).get("name") or label_of(platform),
+        "market": market_of(platform),
+        "question_id": question_id, "question": question, "round": round,
+        "brand_in_question": bool(brand_in_question),
+        # 采样方式：规范名 + 旧兼容名
+        "sampling_method": mode, "sample_mode": mode,
+        "terminal": terminal or ("api" if mode == "api" else "web"),
+        "search_enabled": bool(search_enabled),
+        # 会话与证据等级
+        "session_mode": sess, "session_label": session_label, "evidence_level": evidence,
+        # 原始回答：只读原文 + 兼容别名 + 完整性哈希
+        "raw_answer": raw, "answer": raw, "answer_hash": sample_hash(raw),
+        "citations": list(citations or []),
+        # 状态：规范名 + 旧兼容名
+        "status": "collected" if ok else "failed",
+        "ok": ok, "error": error,
+        # 分析占位：调用方在 analyze_answer 后填充；失败样本明确标记未分析
+        "analysis_status": "not_analyzed", "analysis": {}, "needs_review": False,
+        # 环境元数据
+        "elapsed_ms": elapsed_ms, "page_url": page_url,
+    }
+
+
 def run(slug: str, platforms: list[str] | None = None, repeat: int = 1, limit: int | None = None) -> dict:
     cfg = G.load_config(slug)
     if not cfg.get("questions"):
@@ -610,23 +701,27 @@ def run(slug: str, platforms: list[str] | None = None, repeat: int = 1, limit: i
         t0 = time.monotonic()
         res = ask(plat, q["text"])
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        rec = {
-            "date": G.today(), "ts": G.now_iso(),
-            "platform": plat, "platform_name": PROVIDERS[plat]["name"],
-            "market": market_of(plat), "terminal": "api", "sample_mode": "api",
-            "evidence_level": "B_api_可复现",
-            "search_enabled": res.get("searched", PROVIDERS[plat].get("search", False)),
-            "question_id": q.get("id"), "question": q["text"], "round": rnd,
-            "brand_in_question": brand_in_question(q["text"], cfg),
-            "ok": res["ok"], "error": res.get("error"),
-            "elapsed_ms": elapsed_ms,
-            "answer": res.get("answer", ""), "citations": res.get("citations", []),
-        }
-        rec["analysis"] = analyze_answer(rec["answer"], cfg, rec["citations"]) if res["ok"] else {
-            "brand_mentioned": False, "brand_rank": 0, "candidates": [],
-            "competitors_mentioned": [], "cited_domains": [], "own_domain_cited": False,
-            "answer_chars": 0, "needs_review": False, "negative_cues": [],
-        }
+        rec = make_sample(
+            platform=plat, question_id=q.get("id"), question=q["text"],
+            answer=res.get("answer", ""), sample_mode="api", terminal="api",
+            round=rnd, ok=res["ok"], error=res.get("error"),
+            citations=res.get("citations", []),
+            brand_in_question=brand_in_question(q["text"], cfg),
+            search_enabled=res.get("searched", PROVIDERS[plat].get("search", False)),
+            elapsed_ms=elapsed_ms, platform_name=PROVIDERS[plat]["name"],
+        )
+        if res["ok"]:
+            # 只从 raw_answer 读原文：分析流程不得回写原始回答
+            rec["analysis"] = analyze_answer(rec["raw_answer"], cfg, rec["citations"])
+            rec["analysis_status"] = "analyzed"
+        else:
+            # 失败样本保留空分析结构以兼容下游，但明确标记「未分析」，
+            # 不把采样失败伪装成「品牌表现差」（V1.2 20.4）
+            rec["analysis"] = {
+                "brand_mentioned": False, "brand_rank": 0, "candidates": [],
+                "competitors_mentioned": [], "cited_domains": [], "own_domain_cited": False,
+                "answer_chars": 0, "needs_review": False, "negative_cues": [],
+            }
         rec["needs_review"] = bool(rec["analysis"].get("needs_review"))
         return rec
 
@@ -734,17 +829,13 @@ def sample_import(slug: str, file: str) -> dict:
             qid, qtext, _, answer = m.group(1), m.group(2).strip(), m.group(3), m.group(4).strip()
             if not answer:
                 continue
-            rec = {
-                "date": G.today(), "ts": G.now_iso(),
-                "platform": platform,
-                "platform_name": label_of(platform),
-                "market": market_of(platform),
-                "terminal": "web", "sample_mode": "manual",
-                "evidence_level": "A_人工真实样本", "search_enabled": True,
-                "question_id": qid, "question": qmap.get(qid, qtext), "round": 1,
-                "ok": True, "error": None, "answer": answer, "citations": [],
-            }
-            rec["analysis"] = analyze_answer(answer, cfg)
+            rec = make_sample(
+                platform=platform, question_id=qid, question=qmap.get(qid, qtext),
+                answer=answer, sample_mode="manual", terminal="web",
+                platform_name=label_of(platform), search_enabled=True,
+            )
+            rec["analysis"] = analyze_answer(rec["raw_answer"], cfg)
+            rec["analysis_status"] = "analyzed"
             rec["needs_review"] = bool(rec["analysis"].get("needs_review"))
             rows.append(rec)
 
@@ -922,19 +1013,15 @@ def collect_import(slug: str, records: list[dict]) -> dict:
                  for c in (r.get("citations") or []) if isinstance(c, dict) and c.get("url")][:30]
         sm = str(r.get("session_mode") or "incognito")
         sm = sm if sm in SESSION_MODES else "incognito"
-        rec = {
-            "date": G.today(), "ts": G.now_iso(),
-            "platform": plat, "platform_name": label_of(plat), "market": market_of(plat),
-            "terminal": "web", "sample_mode": "extension",
-            "session_mode": sm, "session_label": SESSION_MODES[sm][0],
-            "evidence_level": SESSION_MODES[sm][1], "search_enabled": True,
-            "question_id": str(r.get("question_id") or "")[:32],
-            "question": qmap.get(r.get("question_id"), str(r.get("question") or "")[:500]),
-            "round": 1, "ok": True, "error": None,
-            "answer": answer[:20000], "citations": cites,
-            "page_url": str(r.get("page_url") or "")[:500],
-        }
-        rec["analysis"] = analyze_answer(rec["answer"], cfg, citations=cites)
+        rec = make_sample(
+            platform=plat, question_id=str(r.get("question_id") or "")[:32],
+            question=qmap.get(r.get("question_id"), str(r.get("question") or "")[:500]),
+            answer=answer[:20000], sample_mode="extension", terminal="web",
+            session_mode=sm, citations=cites, search_enabled=True,
+            page_url=str(r.get("page_url") or "")[:500], platform_name=label_of(plat),
+        )
+        rec["analysis"] = analyze_answer(rec["raw_answer"], cfg, citations=cites)
+        rec["analysis_status"] = "analyzed"
         rec["needs_review"] = bool(rec["analysis"].get("needs_review"))
         rows.append(rec)
     if not rows:
