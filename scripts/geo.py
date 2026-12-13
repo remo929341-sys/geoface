@@ -358,6 +358,25 @@ def cmd_verify(a):
     verify.run(a.slug, recrawl=not a.no_recrawl)
 
 
+def cmd_score(a):
+    import json
+
+    from services import ScoreService, ScoreServiceError
+
+    svc = ScoreService()
+    try:
+        rec = svc.compute(a.slug, score_version=a.score_version, sample_set=a.sample_set)
+    except ScoreServiceError as exc:
+        G.die(str(exc))
+    print(json.dumps({
+        "score_id": rec["score_id"], "project_id": rec["project_id"],
+        "bgs": rec["bgs"], "grs": rec["grs"], "gas": rec["gas"],
+        "overall": rec["overall"], "status": rec["status"],
+        "sample_count": rec["sample_count"],
+    }, ensure_ascii=False, indent=2))
+    return rec
+
+
 def cmd_deliver(a):
     import deliver
 
@@ -557,6 +576,13 @@ def main():
     s = sub.add_parser("report", help="生成报告")
     s.add_argument("--slug", required=True)
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("score", help="GEO 评分（BGS/GRS/GAS，V1.2 第 11 章）")
+    s.add_argument("--slug", required=True)
+    s.add_argument("--score-version", default="1.0", dest="score_version")
+    s.add_argument("--sample-set", default=None, dest="sample_set",
+                   help="样本集版本标识，写入评分元数据供复算")
+    s.set_defaults(func=cmd_score)
 
     s = sub.add_parser("cycle", help="抓取→体检→采样→报告 一次跑完")
     s.add_argument("--slug", required=True)
