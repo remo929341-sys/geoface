@@ -16,6 +16,46 @@ import geolib as G
 
 GRADE_NOTE = {"A": "可直接被引用", "B": "基本可用", "C": "需要改造", "D": "等于不存在"}
 
+# 第 13.4 节 HTML 安全：链接只放行安全协议，防止 javascript: 等注入。
+_SAFE_URL_PREFIXES = ("http://", "https://", "mailto:", "#", "/")
+# 第 13.4 节：报告不得泄露密钥；对常见密钥形态做脱敏（在已 html.escape 的文本上匹配）。
+_SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*[A-Za-z0-9_\-]{6,}"),
+    re.compile(r"(?i)bearer\s+[A-Za-z0-9_\-\.]{8,}"),
+)
+# 第 13.4 节：报告不得泄露不必要的本地绝对路径（Windows 盘符 / Unix home 等）。
+_LOCAL_PATH_PATTERNS = (
+    # 负向后顾：盘符字母前不得是字母/数字，避免把 https:// 里的 s:// 当成本地盘符。
+    re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s<>\"']+"),
+    re.compile(r"/(?:home|Users|root|var|tmp|opt|mnt)/[^\s<>\"']+"),
+)
+
+
+def safe_url(url: str) -> bool:
+    """链接协议白名单（13.4）：拒绝 javascript:/data:/vbscript: 等危险协议。"""
+    u = (url or "").strip().lower()
+    return u.startswith(_SAFE_URL_PREFIXES) or bool(re.match(r"^https?://", u))
+
+
+def redact_secrets(s: str) -> str:
+    """密钥脱敏（13.4）：对用户内容里的常见密钥形态打码。"""
+    for pat in _SECRET_PATTERNS:
+        s = pat.sub("[REDACTED]", s)
+    return s
+
+
+def redact_local_paths(s: str) -> str:
+    """本地路径打码（13.4）：隐藏不必要的本地绝对路径，避免泄露目录结构。"""
+    for pat in _LOCAL_PATH_PATTERNS:
+        s = pat.sub("[本地路径已隐藏]", s)
+    return s
+
+
+def sanitize(s: str) -> str:
+    """HTML 文本统一净化入口（13.4）：转义 + 密钥脱敏 + 本地路径打码。"""
+    return redact_local_paths(redact_secrets(html.escape(s)))
+
 
 def cell(s) -> str:
     """表格单元格转义：竖线会破 Markdown 表格，换行同理。"""
@@ -270,6 +310,172 @@ def build_markdown(cfg, audit, metrics, prev_m, prev_a, todos) -> str:
     return "\n".join(L)
 
 
+def _v12_score_section(score: dict | None) -> list[str]:
+    """V1.2 14.8：展示 BGS/GRS/GAS/综合分/状态/版本/样本量。只读已落盘评分，不计算。"""
+    L = ["## 六、GEO 评分与追溯（V1.2）", ""]
+    if not score:
+        L += ["> 尚无落盘评分。运行 `geo.py score run --slug <项目>` 生成后再看本节。", ""]
+        return L
+    score_v = score.get("score_version") or "—"
+    status = score.get("status") or "—"
+    L += [f"- 评分版本：`{cell(score_v)}`；状态：**{cell(status)}**；样本量：{score.get('sample_count', 0)}"
+          + (f"；样本集版本：`{cell(score['sample_set_version'])}`" if score.get("sample_set_version") else ""), ""]
+    L += ["| 维度 | 分数 | 口径 |", "|---|---:|---|"]
+    dims_def = {
+        "bgs": "BGS 品牌可见性（第 11.2 节）",
+        "grs": "GRS 搜索就绪度（第 11.3 节）",
+        "gas": "GAS 信源权威度（第 11.4 节）",
+        "overall": "综合 GEO 指数 = 0.60BGS+0.25GRS+0.15GAS（第 11.5 节）",
+    }
+    for k in ("bgs", "grs", "gas", "overall"):
+        v = score.get(k)
+        L.append(f"| {dims_def[k]} | {v if isinstance(v, (int, float)) else '未测'} | {cell(dims_def[k])} |")
+    L += ["", "> 综合分不替代三个分项；缺失维度记「未测」而非 0，权重重新归一后复算（第 11.7 节）。", ""]
+    # 13.3 证据追溯链
+    L += ["**追溯链**（13.3）：评分 → 评分维度 → 分析结果 → 证据 → 原始回答 → 采样记录。", ""]
+    dims = score.get("dimensions") or {}
+    if dims:
+        L += ["| 维度 | 已测分项 |", "|---|---|"]
+        for name, d in dims.items():
+            if isinstance(d, dict):
+                measured = ", ".join(f"{k}={v}" for k, v in d.items()
+                                     if isinstance(v, (int, float)))
+                L.append(f"| {cell(name)} | {cell(measured) or '—'} |")
+        L.append("")
+    return L
+
+
+def _v12_recommendation_section(metrics: dict | None) -> list[str]:
+    """V1.2 阶段7目标：展示品牌提及与推荐分析。只读 metrics 已有字段，无则未测。"""
+    L = ["## 七、品牌提及与推荐分析（V1.2）", ""]
+    plats = (metrics or {}).get("platforms") or {}
+    if not plats:
+        L += ["> 无采样聚合数据，品牌提及/推荐列为未测。", ""]
+        return L
+    L += ["| 平台 | 样本 | 提及率 | 推荐率(R4/R5) | 首选率(R5) | 引用官网率 |",
+          "|---|---:|---:|---:|---:|---:|"]
+    for plat, m in plats.items():
+        def show(key):
+            v = m.get(key)
+            return f"{v:.0%}" if isinstance(v, (int, float)) else "未测"
+        L.append(f"| {cell(m.get('label', plat))} | {m.get('samples', 0)} "
+                 f"| {show('mention_rate')} | {show('recommend_rate')} "
+                 f"| {show('first_choice_rate')} | {show('own_domain_cite_rate')} |")
+    L += ["", "> 推荐率基于 R0–R5 分级；旧样本无标注时记未测，不拿首次出现位置冒充推荐。", ""]
+    return L
+
+
+def _v12_evidence_section(evidence: list) -> list[str]:
+    """V1.2 14.8：展示证据。只读落盘 Evidence，按等级汇总并列可追溯来源。"""
+    L = ["## 八、引用与信源 / 证据（V1.2）", ""]
+    if not evidence:
+        L += ["> 暂无结构化证据。运行采样后由Evidence记录沉淀。", ""]
+        return L
+    grades: dict[str, int] = {}
+    for e in evidence:
+        g = e.get("evidence_grade") if isinstance(e, dict) else None
+        if g:
+            grades[g] = grades.get(g, 0) + 1
+    L += ["证据等级分布（第 9.4 节 A–E）：", ""]
+    L += ["| 等级 | 条数 |", "|---|---:|"]
+    for g in "ABCDE":
+        if g in grades:
+            L.append(f"| {g} | {grades[g]} |")
+    L += ["", "证据来源（HTML 渲染时统一转义，密钥已脱敏）：", ""]
+    L += ["| 等级 | 来源 |", "|---|---|"]
+    for e in evidence[:30]:
+        if not isinstance(e, dict):
+            continue
+        url = cell(e.get("source_url", ""))
+        link = f"[{cell(url)}]({url})" if url and safe_url(url) else (url or "—")
+        L.append(f"| {cell(e.get('evidence_grade', '—'))} | {link} |")
+    L.append("")
+    return L
+
+
+def _v12_experiment_section(experiment: dict | None) -> list[str]:
+    """V1.2 14.8/13.2-12：展示 DID、效果量、置信区间、样本量、假设与限制。不重算。"""
+    L = ["## 九、实验效果评估（V1.2）", ""]
+    if not experiment or not experiment.get("results"):
+        L += ["> 尚无实验结果。实验为 P1 能力，需在完成至少一轮前后采样后由 EvaluationService 生成。", ""]
+        return L
+    cond = experiment.get("conditions") or {}
+    L += [f"- 处理组：{cell(', '.join(cond.get('treatment_group', []))) or '—'}；"
+          f"对照组：{cell(', '.join(cond.get('control_group', []))) or '—'}", ""]
+    L += ["| 指标 | DID 点估计 | 处理组变化 | 对照组变化 | 95% CI | 显著性 | 稳定性 |",
+          "|---|---:|---|---|---|---|---|"]
+    for name, r in (experiment.get("results") or {}).items():
+        did = r.get("did") or {}
+        ci = r.get("confidence_interval") or {}
+        es = r.get("effect_size") or {}
+        def fmt_change(x, key):
+            if not isinstance(x, dict):
+                return "未测"
+            v = x.get(key)
+            return f"{v}{x.get('unit','')}" if isinstance(v, (int, float)) else "未测"
+        t_abs = es.get("treatment_absolute")
+        c_abs = es.get("control_absolute")
+        pt = did.get("point")
+        ci_txt = (f"[{ci['ci_low']}, {ci['ci_high']}]"
+                  if ci.get("ci_low") is not None else "不可估计")
+        sig = "显著" if ci.get("significant") else ("不显著" if ci.get("significant") is False else "未判定")
+        stab = "稳定" if (r.get("stability") or {}).get("stable") else "不稳定"
+        L.append(f"| {cell(name)} | {pt if isinstance(pt,(int,float)) else '未测'} "
+                 f"| {fmt_change(t_abs,'delta')} | {fmt_change(c_abs,'delta')} "
+                 f"| {ci_txt} | {sig} | {stab} |")
+    L += ["", "**实验假设与限制（12.7，必须披露）**：", ""]
+    for a in experiment.get("assumptions") or []:
+        if isinstance(a, dict):
+            L.append(f"- {cell(a.get('description',''))}")
+    for lim in experiment.get("limitations") or []:
+        L.append(f"- {cell(lim)}")
+    if experiment.get("causal_disclaimer"):
+        L += ["", f"> {cell(experiment['causal_disclaimer'])}"]
+    L.append("")
+    return L
+
+
+def _v12_limitations_section(score: dict | None, evidence: list,
+                             experiment: dict | None) -> list[str]:
+    """V1.2 13.2-13：数据与方法限制，集中披露不确定性。"""
+    L = ["## 十、数据与方法限制（V1.2）", ""]
+    items = []
+    if not score:
+        items.append("未生成 GEO 评分，三相维度均为未测。")
+    elif score.get("status") == "PROVISIONAL":
+        items.append(f"评分为暂定（PROVISIONAL）：样本量 {score.get('sample_count', 0)} 或数据完整性不足。")
+    elif score.get("status") == "NOT_MEASURED":
+        items.append("评分状态为 NOT_MEASURED：缺少必要数据，无法计算。")
+    if not evidence:
+        items.append("缺少结构化证据，引用与事实结论不足以追溯。")
+    if not experiment:
+        items.append("未开展前后对照实验，无法评估优化因果效果。")
+    items += [
+        "国内与海外、API 与网页端为独立采样口径，不合并平均。",
+        "点名品牌的问题不并入无提示可见性，避免假阳性。",
+        "DID 为观察性估计，依赖平行趋势等假设，不能仅凭前后差异宣称因果效果。",
+    ]
+    for it in items:
+        L.append(f"- {cell(it)}")
+    L.append("")
+    return L
+
+
+def build_v12_sections(*, score: dict | None = None, metrics: dict | None = None,
+                       evidence: list | None = None, experiment: dict | None = None) -> str:
+    """生成 V1.2 追加章节（六~十）。全部为只读展示，不计算评分、不修改输入。
+
+    输入均可缺省：无数据时对应章节明确标注未测，保证历史项目可正常渲染。
+    """
+    L = []
+    L += _v12_score_section(score)
+    L += _v12_recommendation_section(metrics)
+    L += _v12_evidence_section(evidence or [])
+    L += _v12_experiment_section(experiment)
+    L += _v12_limitations_section(score, evidence or [], experiment)
+    return "\n".join(L)
+
+
 def market_avg_cards(metrics) -> list[tuple[str, str]]:
     """国内/海外平均提及率分开两张卡，各按各市场非 None 值平均；全 None 显示未测。"""
     cards = []
@@ -317,8 +523,12 @@ hr{border:0;border-top:1px solid var(--line);margin:36px 0}
 def md_to_html(md: str) -> str:
     """够用的 Markdown 子集渲染：标题/表格/列表/链接/粗体/行内码。"""
     def inline(s):
-        s = html.escape(s)
-        s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+        # 13.4：先转义 + 脱敏 + 路径打码，最后只放行安全协议的链接。
+        s = sanitize(s)
+        def link(m):
+            href = m.group(2)
+            return f'<a href="{href}">{m.group(1)}</a>' if safe_url(href) else m.group(1)
+        s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, s)
         s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
         s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
         return s
@@ -360,16 +570,43 @@ def md_to_html(md: str) -> str:
 
 
 def build_html(title: str, md: str, cards: list[tuple[str, str]]) -> str:
-    card_html = "".join(f'<div class="card"><div class="k">{html.escape(k)}</div><div class="v">{html.escape(v)}</div></div>' for k, v in cards)
+    # 13.4：卡片键值与标题同样走统一净化（转义 + 密钥 + 本地路径）。
+    card_html = "".join(
+        f'<div class="card"><div class="k">{sanitize(k)}</div>'
+        f'<div class="v">{sanitize(v)}</div></div>' for k, v in cards)
     return (
         f"<!doctype html><html lang=zh-CN><head><meta charset=utf-8>"
         f'<meta name=viewport content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class=wrap>"
+        f"<title>{sanitize(title)}</title><style>{CSS}</style></head><body><div class=wrap>"
         f'<div class="cards">{card_html}</div>{md_to_html(md)}</div></body></html>'
     )
 
 
-def run(slug: str) -> Path:
+def load_score(pdir: Path):
+    """只读加载最新落盘评分（scores/*.json），无则 None。不计算评分。"""
+    d = pdir / "scores"
+    files = sorted(d.glob("*.json")) if d.exists() else []
+    return G.read_json(files[-1], None) if files else None
+
+
+def load_evidence(pdir: Path) -> list[dict]:
+    """只读加载全部结构化证据（evidence/*.jsonl），跨日期合并。"""
+    import geolib as _G  # read_jsonl 复用 core 存储口径
+    d = pdir / "evidence"
+    out: list[dict] = []
+    if not d.exists():
+        return out
+    for f in sorted(d.glob("*.jsonl")):
+        try:
+            rows = _G.read_jsonl(f)
+        except Exception:  # noqa: BLE001 - 单日证据损坏不阻断报告
+            continue
+        out.extend(r for r in rows if isinstance(r, dict))
+    return out
+
+
+def run(slug: str, *, experiment: dict | None = None,
+        score: dict | None = None, evidence: list[dict] | None = None) -> Path:
     cfg = G.load_config(slug)
     pdir = G.project_dir(slug)
     audit = G.read_json(pdir / "audit.json")
@@ -387,6 +624,13 @@ def run(slug: str) -> Path:
     todos = collect_todos(audit)
     md = build_markdown(cfg, audit, metrics, pm, pa, todos)
 
+    # V1.2 阶段 7：追加评分/推荐/证据/实验/限制章节。只读已落盘数据，
+    # 注入参数优先（供试点/调用方传入 EvaluationService 结果），不计算评分。
+    score = score if score is not None else load_score(pdir)
+    evidence = evidence if evidence is not None else load_evidence(pdir)
+    md += "\n" + build_v12_sections(score=score, metrics=metrics,
+                                    evidence=evidence, experiment=experiment)
+
     cards = [
         ("站点均分", str(audit["avg_score"])),
         ("抓取页数", str(audit["page_count"])),
@@ -394,6 +638,11 @@ def run(slug: str) -> Path:
         ("P0 待办", str(sum(1 for t in todos if t["priority"] == "P0"))),
     ]
     cards += market_avg_cards(metrics)
+    if score:
+        for k, label in (("overall", "综合GEO"), ("bgs", "BGS"), ("grs", "GRS"), ("gas", "GAS")):
+            v = score.get(k)
+            if isinstance(v, (int, float)):
+                cards.append((label, f"{v:.1f}"))
 
     outdir = pdir / "reports" / G.today()
     outdir.mkdir(parents=True, exist_ok=True)
