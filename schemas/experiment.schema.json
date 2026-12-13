@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://geolook.local/schemas/experiment.schema.json",
+  "title": "Experiment",
+  "description": "GeoLook V1.2 GEO 优化效果实验模型。字段按 V1.2 第 7.9 节定义，实验结构（处理组/对照组、前后窗口）按第 12.2 节，分析结果的假设与限制披露按第 12.7 节。",
+  "type": "object",
+  "required": [
+    "experiment_id",
+    "project_id",
+    "experiment_name",
+    "treatment_group",
+    "control_group",
+    "before_window",
+    "after_window",
+    "metric_definition",
+    "status",
+    "created_at"
+  ],
+  "properties": {
+    "experiment_id": {
+      "type": "string",
+      "pattern": "^experiment_[0-9a-f]{16}$",
+      "description": "实验唯一标识"
+    },
+    "project_id": {
+      "type": "string",
+      "description": "所属项目标识"
+    },
+    "experiment_name": {
+      "type": "string",
+      "description": "实验名称"
+    },
+    "treatment_group": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "处理组样本/平台/问题标识集合（第 12.2 节）"
+    },
+    "control_group": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "对照组样本/平台/问题标识集合（第 12.2 节）"
+    },
+    "before_window": {
+      "type": "object",
+      "description": "优化前窗口 T0/C0（第 12.2 节），含 start/end"
+    },
+    "after_window": {
+      "type": "object",
+      "description": "优化后窗口 T1/C1（第 12.2 节），含 start/end"
+    },
+    "metric_definition": {
+      "type": "object",
+      "description": "指标计算口径（第 12.4 节）：metric -> {kind, definition}"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "analyzed"],
+      "description": "实验状态：draft 初始，analyzed 已完成分析"
+    },
+    "created_at": {
+      "type": "string",
+      "description": "创建时间（ISO 8601）"
+    },
+    "analyzed_at": {
+      "type": "string",
+      "description": "分析时间（ISO 8601）"
+    },
+    "result": {
+      "type": "object",
+      "description": "分析结果（含 DID、效果量、置信区间、假设披露）"
+    }
+  },
+  "additionalProperties": true
+}
