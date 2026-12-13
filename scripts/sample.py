@@ -486,6 +486,13 @@ def analyze_answer(answer: str, cfg: dict, citations: list | None = None) -> dic
                 for mm in NEG_CUES.finditer(answer[max(0, s - 80):e + 160]):
                     neg.add(mm.group(0).lower())
 
+    # V1.2 阶段 4：推荐等级走独立分析器（R0–R5）。旧字段 brand_rank 是
+    # 「首次出现位置」，与推荐语义无关，保留仅为历史样本与旧报告兼容，
+    # 推荐类指标一律改用下方 recommendation_* 字段，不再从它推导。
+    from analyzers import RecommendationAnalyzer
+
+    rec = RecommendationAnalyzer().analyze(answer, brand, alias.get(brand, []))
+
     return {
         "brand_mentioned": present.get(brand, False),
         "brand_rank": (ordered.index(brand) + 1) if brand in ordered else 0,
@@ -496,6 +503,10 @@ def analyze_answer(answer: str, cfg: dict, citations: list | None = None) -> dic
         "answer_chars": len(answer),
         "needs_review": needs_review or bool(neg),
         "negative_cues": sorted(neg),
+        # 新增（不改旧字段）：推荐等级 R0–R5 + 完整证据，供评分/报告使用
+        "recommendation": rec,
+        "recommendation_level": rec["recommendation_level"],
+        "recommendation_score": rec["recommendation_score"],
     }
 
 
@@ -532,6 +543,14 @@ def aggregate(rows: list[dict], cfg: dict) -> dict:
                 comp[c] = comp.get(c, 0) + 1
             for d in r["analysis"]["cited_domains"]:
                 dom[d] = dom.get(d, 0) + 1
+        # V1.2 阶段 4：推荐类指标一律基于 R0–R5，不再用「首次出现位置」。
+        # 只对带新标注的样本计算；旧样本无 recommendation_level 时返回 None
+        # （未测），不是 0，也不拿 brand_rank 冒充推荐表现。
+        rec_rows = [r for r in rs if r.get("analysis", {}).get("recommendation_level")]
+        levels = [r["analysis"]["recommendation_level"] for r in rec_rows]
+        rec_scores = [r["analysis"].get("recommendation_score") for r in rec_rows
+                      if r["analysis"].get("recommendation_score") is not None]
+
         out[plat] = {
             "market": market,
             "label": label_of(plat),
@@ -540,6 +559,15 @@ def aggregate(rows: list[dict], cfg: dict) -> dict:
             "top1_rate": round(sum(1 for r in mentioned if r["analysis"]["brand_rank"] == 1) / n, 3) if n else None,
             "top3_rate": round(sum(1 for r in mentioned if 1 <= r["analysis"]["brand_rank"] <= 3) / n, 3) if n else None,
             "avg_rank": round(sum(ranks) / len(ranks), 2) if ranks else None,
+            # 新增推荐指标（基于 R 等级，旧样本为 None）
+            "first_choice_rate": (round(sum(1 for lv in levels if lv == "R5") / n, 3)
+                                  if rec_rows and n else None),
+            "recommend_rate": (round(sum(1 for lv in levels if lv in ("R4", "R5")) / n, 3)
+                               if rec_rows and n else None),
+            "avg_recommend_score": (round(sum(rec_scores) / len(rec_scores), 3)
+                                    if rec_scores else None),
+            "recommendation_levels": {lv: levels.count(lv) for lv in ("R0", "R1", "R2", "R3", "R4", "R5")
+                                      if levels.count(lv)},
             "own_domain_cite_rate": (round(sum(1 for r in rs if r["analysis"]["own_domain_cited"]) / n, 3)
                                      if n and G.has_site(cfg) else None),
             "competitor_mentions": dict(sorted(comp.items(), key=lambda x: -x[1])),
