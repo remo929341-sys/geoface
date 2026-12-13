@@ -519,8 +519,12 @@ def dedup_rows(rows: list[dict]) -> list[dict]:
 
 
 def aggregate(rows: list[dict], cfg: dict) -> dict:
+    # 软删除样本（人工审核 status=excluded）不参与指标；原始行仍留在 jsonl 里。
+    eff = effective_analysis
     by_platform: dict[str, list[dict]] = {}
     for r in rows:
+        if r.get("status") == "excluded":
+            continue
         by_platform.setdefault(r["platform"], []).append(r)
 
     out = {}
@@ -534,30 +538,30 @@ def aggregate(rows: list[dict], cfg: dict) -> dict:
         # 不能把点名样本塞回去凑出 mention_rate=1.0 的假阳性。
         n = len(rs)
         market = (rs[0].get("market") if rs else None) or market_of(plat)
-        mentioned = [r for r in rs if r["analysis"]["brand_mentioned"]]
-        ranks = [r["analysis"]["brand_rank"] for r in mentioned if r["analysis"]["brand_rank"]]
+        mentioned = [r for r in rs if eff(r)["brand_mentioned"]]
+        ranks = [eff(r)["brand_rank"] for r in mentioned if eff(r)["brand_rank"]]
         comp = {}
         dom = {}
         for r in rs:
-            for c in r["analysis"]["competitors_mentioned"]:
+            for c in eff(r)["competitors_mentioned"]:
                 comp[c] = comp.get(c, 0) + 1
-            for d in r["analysis"]["cited_domains"]:
+            for d in eff(r)["cited_domains"]:
                 dom[d] = dom.get(d, 0) + 1
         # V1.2 阶段 4：推荐类指标一律基于 R0–R5，不再用「首次出现位置」。
         # 只对带新标注的样本计算；旧样本无 recommendation_level 时返回 None
         # （未测），不是 0，也不拿 brand_rank 冒充推荐表现。
-        rec_rows = [r for r in rs if r.get("analysis", {}).get("recommendation_level")]
-        levels = [r["analysis"]["recommendation_level"] for r in rec_rows]
-        rec_scores = [r["analysis"].get("recommendation_score") for r in rec_rows
-                      if r["analysis"].get("recommendation_score") is not None]
+        rec_rows = [r for r in rs if eff(r).get("recommendation_level")]
+        levels = [eff(r)["recommendation_level"] for r in rec_rows]
+        rec_scores = [eff(r).get("recommendation_score") for r in rec_rows
+                      if eff(r).get("recommendation_score") is not None]
 
         out[plat] = {
             "market": market,
             "label": label_of(plat),
             "samples": n,
             "mention_rate": round(len(mentioned) / n, 3) if n else None,
-            "top1_rate": round(sum(1 for r in mentioned if r["analysis"]["brand_rank"] == 1) / n, 3) if n else None,
-            "top3_rate": round(sum(1 for r in mentioned if 1 <= r["analysis"]["brand_rank"] <= 3) / n, 3) if n else None,
+            "top1_rate": round(sum(1 for r in mentioned if eff(r)["brand_rank"] == 1) / n, 3) if n else None,
+            "top3_rate": round(sum(1 for r in mentioned if 1 <= eff(r)["brand_rank"] <= 3) / n, 3) if n else None,
             "avg_rank": round(sum(ranks) / len(ranks), 2) if ranks else None,
             # 新增推荐指标（基于 R 等级，旧样本为 None）
             "first_choice_rate": (round(sum(1 for lv in levels if lv == "R5") / n, 3)
@@ -568,15 +572,15 @@ def aggregate(rows: list[dict], cfg: dict) -> dict:
                                     if rec_scores else None),
             "recommendation_levels": {lv: levels.count(lv) for lv in ("R0", "R1", "R2", "R3", "R4", "R5")
                                       if levels.count(lv)},
-            "own_domain_cite_rate": (round(sum(1 for r in rs if r["analysis"]["own_domain_cited"]) / n, 3)
+            "own_domain_cite_rate": (round(sum(1 for r in rs if eff(r)["own_domain_cited"]) / n, 3)
                                      if n and G.has_site(cfg) else None),
             "competitor_mentions": dict(sorted(comp.items(), key=lambda x: -x[1])),
             "top_cited_domains": dict(sorted(dom.items(), key=lambda x: -x[1])[:15]),
             # 品牌认知：直接点名品牌时，AI 认不认识、有没有引到官网
             "probe": {
                 "samples": len(probe),
-                "recognized_rate": round(sum(1 for r in probe if r["analysis"]["brand_mentioned"]) / len(probe), 3) if probe else None,
-                "own_domain_cite_rate": (round(sum(1 for r in probe if r["analysis"]["own_domain_cited"]) / len(probe), 3)
+                "recognized_rate": round(sum(1 for r in probe if eff(r)["brand_mentioned"]) / len(probe), 3) if probe else None,
+                "own_domain_cite_rate": (round(sum(1 for r in probe if eff(r)["own_domain_cited"]) / len(probe), 3)
                                           if probe and G.has_site(cfg) else None),
             },
         }
@@ -988,12 +992,48 @@ def get_sample(slug: str, key: str) -> dict | None:
 _PATCHABLE = {"brand_mentioned", "brand_rank", "competitors_mentioned"}
 
 
-def patch_sample(slug: str, key: str, patch: dict) -> dict:
-    """人工复核：纠正判读、标注、或删除坏样本。改完重算当日指标。
+def make_annotation(sample: dict, field: str, old_value, new_value,
+                    reason: str = "", reviewer_id=None) -> dict:
+    """按 V1.2 第 7.7 节构造一条人工审核留痕。纯函数，不写文件。
 
-    正则判读会有假阳性/假阴性（品牌名撞词、否定语境、竞品别名），这里是唯一的纠正入口；
-    改过的样本打 manual_override，重跑采样不会覆盖人工结论。"""
+    每条修订单独记录修改前后值、审核人、原因、时间；原始分析结果不被覆盖。
+    """
+    return {
+        "annotation_id": "annotation_" + uuid.uuid4().hex[:16],
+        "analysis_id": sample.get("analysis_id") or "",
+        "sample_key": sample_key(sample),
+        "reviewer_id": reviewer_id,
+        "field": field,
+        "old_value": old_value,
+        "new_value": new_value,
+        "reason": str(reason)[:500],
+        "reviewed_at": G.now_iso(),
+    }
+
+
+def effective_analysis(r: dict) -> dict:
+    """审核修订优先的读取口径（V1.2 第 10.6 节）。
+
+    原始 analysis 只读保留；人工修订存于 reviewed_analysis 并覆盖其上。
+    无修订时原样返回原始 analysis，旧样本与未审核样本行为完全不变。
+    """
+    a = r.get("analysis") or {}
+    ov = r.get("reviewed_analysis")
+    return {**a, **ov} if isinstance(ov, dict) and ov else a
+
+
+def patch_sample(slug: str, key: str, patch: dict, reviewer_id=None, repo=None) -> dict:
+    """人工复核（V1.2 第 10.6 节）：追加式留痕，不改写原始样本。
+
+    原始回答 raw_answer 与原始判读 analysis 只读保留；修订写入 reviewed_analysis，
+    每条字段变更生成一条 Annotation（修改前后值/审核人/原因/时间）追加落盘。
+    删除改为 status=excluded 软删除，样本行保留，不 pop（第 8.2/20.2 节）。
+    """
+    from repositories.local_json import LocalAnnotationRepository
+
+    repo = repo or LocalAnnotationRepository()
     target_date = None
+    annotations: list[dict] = []
     with G.project_lock(slug):
         cfg = G.load_config(slug)
         for f in _sample_files(slug):
@@ -1003,23 +1043,41 @@ def patch_sample(slug: str, key: str, patch: dict) -> dict:
                 continue
             r = rows[hit]
             target_date = r.get("date") or f.stem
+            reason = str(patch.get("review_note") or patch.get("reason") or "")[:500]
+
             if patch.get("delete"):
-                rows.pop(hit)
+                if r.get("status") != "excluded":
+                    annotations.append(make_annotation(
+                        r, "status", r.get("status", "collected"), "excluded", reason, reviewer_id))
+                    r["status"] = "excluded"
             else:
-                a = r.setdefault("analysis", {})
+                orig = r.get("analysis") or {}
+                reviewed = dict(r.get("reviewed_analysis") or {})
                 for k in _PATCHABLE:
                     if k in patch:
-                        a[k] = patch[k]
-                        r["manual_override"] = True
+                        annotations.append(make_annotation(
+                            r, "analysis." + k, orig.get(k), patch[k], reason, reviewer_id))
+                        reviewed[k] = patch[k]
                 if "evidence_level" in patch:
-                    r["evidence_level"] = str(patch["evidence_level"])[:32]
-                    r["manual_override"] = True
+                    new_ev = str(patch["evidence_level"])[:32]
+                    annotations.append(make_annotation(
+                        r, "evidence_level", r.get("evidence_level"), new_ev, reason, reviewer_id))
+                    r["evidence_level"] = new_ev
+                if reviewed:
+                    r["reviewed_analysis"] = reviewed
                 if "review_note" in patch:
                     r["review_note"] = str(patch["review_note"])[:500]
                 if "needs_review" in patch:
+                    annotations.append(make_annotation(
+                        r, "needs_review", r.get("needs_review"), bool(patch["needs_review"]),
+                        reason, reviewer_id))
                     r["needs_review"] = bool(patch["needs_review"])
+            if annotations:
+                r["manual_override"] = True
                 r["reviewed_at"] = G.now_iso()
             G.write_jsonl(f, rows)
+            for a in annotations:
+                repo.append(slug, a)
             break
         else:
             return {"ok": False, "error": "找不到该样本"}
@@ -1030,7 +1088,8 @@ def patch_sample(slug: str, key: str, patch: dict) -> dict:
 def recompute_metrics(slug: str, cfg: dict, date: str) -> dict:
     pdir = G.project_dir(slug)
     path = pdir / "samples" / f"{date}.jsonl"
-    rows = [r for r in dedup_rows(G.read_jsonl(path)) if r.get("ok")]
+    rows = [r for r in dedup_rows(G.read_jsonl(path))
+            if r.get("ok") and r.get("status") != "excluded"]
     metrics = {
         "slug": slug, "date": date, "generated_at": G.now_iso(),
         "question_count": len(cfg.get("questions", [])), "sample_count": len(rows),

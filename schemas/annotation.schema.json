@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://geolook.local/schemas/annotation.schema.json",
+  "title": "Annotation",
+  "description": "GeoLook V1.2 人工审核留痕模型：追加式记录，原始分析结果只读保留。字段按 V1.2 第 7.7 节定义，第 10.6 节要求保留修改前后值、审核人、原因、时间。",
+  "type": "object",
+  "required": [
+    "annotation_id",
+    "analysis_id",
+    "reviewer_id",
+    "field",
+    "old_value",
+    "new_value",
+    "reason",
+    "reviewed_at"
+  ],
+  "properties": {
+    "annotation_id": {
+      "type": "string",
+      "pattern": "^annotation_[0-9a-f]{16}$",
+      "description": "审核记录唯一标识"
+    },
+    "analysis_id": {
+      "type": "string",
+      "description": "被审核的分析记录标识；旧样本无 analysis_id 时用 sample_key 回填"
+    },
+    "sample_key": {
+      "type": "string",
+      "description": "样本定位键，用于把审核记录关联回样本"
+    },
+    "reviewer_id": {
+      "type": ["string", "null"],
+      "description": "审核人员标识；第一阶段单用户模式可为 null"
+    },
+    "field": {
+      "type": "string",
+      "description": "被修订的字段名"
+    },
+    "old_value": {
+      "description": "修订前的值，保留原始"
+    },
+    "new_value": {
+      "description": "修订后的值"
+    },
+    "reason": {
+      "type": "string",
+      "description": "修改原因"
+    },
+    "reviewed_at": {
+      "type": "string",
+      "description": "审核时间"
+    }
+  },
+  "additionalProperties": true
+}
