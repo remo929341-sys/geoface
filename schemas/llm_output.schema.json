@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://geolook.local/schemas/llm_output.schema.json",
+  "title": "LLMRecommendationOutput",
+  "description": "GeoLook V1.2 LLM 推荐识别输出规范（第 10.4 节）。输出必须符合本 Schema、枚举合法、数值在范围、证据能在原文定位，且不得覆盖原始回答。",
+  "type": "object",
+  "required": [
+    "brand",
+    "mentioned",
+    "recommendation_level",
+    "recommendation_score",
+    "sentiment",
+    "confidence",
+    "evidence"
+  ],
+  "properties": {
+    "brand": {
+      "type": "string",
+      "description": "被分析的品牌"
+    },
+    "mentioned": {
+      "type": "boolean",
+      "description": "品牌是否在原文出现"
+    },
+    "recommendation_level": {
+      "type": "string",
+      "enum": ["R0", "R1", "R2", "R3", "R4", "R5"],
+      "description": "推荐等级，按 V1.2 第 10.3 节"
+    },
+    "recommendation_score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "推荐分值，必须与 recommendation_level 对应（第 10.3 节建议数值）"
+    },
+    "sentiment": {
+      "type": "string",
+      "enum": ["positive", "neutral", "negative"],
+      "description": "品牌相关语境情感"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "模型对该判断的置信度"
+    },
+    "evidence": {
+      "type": "array",
+      "description": "证据句；每条 quote 必须能在原始回答中定位，不得编造",
+      "items": {
+        "type": "object",
+        "required": ["quote", "reason"],
+        "properties": {
+          "quote": {"type": "string", "description": "原文中的证据句，必须是原文子串"},
+          "reason": {"type": "string", "description": "该证据支撑此等级的理由"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "model_name": {"type": "string", "description": "模型名称，由 service 注入"},
+    "model_version": {"type": "string", "description": "模型版本，由 service 注入"},
+    "prompt_version": {"type": "string", "description": "Prompt 版本，由 service 注入"},
+    "analyzer_version": {"type": "string", "description": "分析器版本"},
+    "created_at": {"type": "string", "description": "生成时间，由 service 注入"}
+  },
+  "additionalProperties": true
+}
