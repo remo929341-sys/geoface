@@ -10,11 +10,6 @@ import os
 import re
 import sys
 import time
-
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,8 +18,14 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 import requests
 from bs4 import BeautifulSoup
 
-ROOT = Path(__file__).resolve().parent.parent
-WORK = ROOT / "work"
+# V1.2 阶段 2 兼容层：基础能力已迁至 scripts/core/，此处保留同名函数供旧调用方使用。
+# 新代码应直接 `from core import ...`，不要再向本文件堆积基础设施逻辑。
+from core import locking as _locking
+from core import paths as _paths
+from core import storage as _storage
+
+ROOT = _paths.resolver().root
+WORK = _paths.resolver().work
 
 
 def load_env(path: Path | None = None):
@@ -81,7 +82,7 @@ def info(msg: str):
 
 # ---------------------------------------------------------------- 项目目录
 
-SLUG_OK = re.compile(r"^[a-z0-9一-鿿][a-z0-9一-鿿-]{0,47}$")
+SLUG_OK = _paths.SLUG_OK
 
 
 def project_dir(slug: str) -> Path:
@@ -91,19 +92,19 @@ def project_dir(slug: str) -> Path:
 
 
 @contextmanager
-def project_lock(slug: str):
-    """项目级跨进程锁：load-modify-write 操作必须走它。"""
-    d = project_dir(slug)
+def project_lock(slug: str, timeout: float = 15.0):
+    """项目级跨进程锁：load-modify-write 操作必须走它。
+
+    V1.2 阶段 2：委托 core.locking，Windows 用 msvcrt 真实加锁
+    （旧实现在 fcntl=None 时直接放行，Windows 上等于无锁）。
+    锁路径基于本模块的 WORK，保持 G.WORK 可替换的旧语义。
+    """
+    if not SLUG_OK.match(slug or ""):
+        die(f"非法项目标识：{slug!r}")
+    d = WORK / slug
     d.mkdir(parents=True, exist_ok=True)
-    with (d / ".lock").open("w") as fd:
-        if fcntl is None:
-            yield
-            return
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+    with _locking.file_lock(d / ".lock", timeout):
+        yield
 
 
 def load_config(slug: str) -> dict:
@@ -137,43 +138,24 @@ def save_config(slug: str, cfg: dict):
 
 
 def write_json(path: Path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
-    os.replace(tmp, path)
+    return _storage.write_json(path, data)
 
 
 def read_json(path: Path, default=None):
-    p = Path(path)
-    if not p.exists():
-        return default
-    try:
-        return json.loads(p.read_text("utf-8"))
-    except json.JSONDecodeError:
-        info(f"警告：{p} 已损坏，使用默认值")
-        return default
+    return _storage.read_json(path, default, on_corrupt=lambda p: info(f"警告：{p} 已损坏，使用默认值"))
 
 
 def write_jsonl(path: Path, rows):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    return _storage.write_jsonl(path, rows)
 
 
 def read_jsonl(path: Path):
-    p = Path(path)
-    if not p.exists():
-        return []
-    out = []
-    # 必须按 "\n" 切，不能用 splitlines()：后者还会在 U+2028/U+2029/U+0085/\v/\f
-    # 处断行，而 json.dumps 不转义这些字符，抓到含 U+2028 的页面就会把一条记录
-    # 劈成两半 → JSONDecodeError，整期体检中断。
-    for line in p.read_text("utf-8").split("\n"):
-        line = line.strip()
-        if line:
-            out.append(json.loads(line))
-    return out
+    return _storage.read_jsonl(path)
+
+
+def sha256_file(path: Path) -> str:
+    """证据文件哈希（V1.2 阶段 2 新增，委托 core.storage）。"""
+    return _storage.sha256_file(path)
 
 
 # ---------------------------------------------------------------- HTTP
