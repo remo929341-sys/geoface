@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://geolook.local/schemas/score.schema.json",
+  "title": "Score",
+  "description": "GeoLook V1.2 评分模型：BGS/GRS/GAS 与综合分。字段按 V1.2 第 7.8 节定义，版本元数据按第 11.8 节。缺失数据为 null 而非 0（第 11.7 节）。",
+  "type": "object",
+  "required": [
+    "score_id",
+    "project_id",
+    "score_version",
+    "bgs",
+    "grs",
+    "gas",
+    "overall",
+    "status",
+    "sample_count",
+    "calculated_at"
+  ],
+  "properties": {
+    "score_id": {
+      "type": "string",
+      "pattern": "^score_[0-9a-f]{16}$",
+      "description": "评分唯一标识"
+    },
+    "project_id": {
+      "type": "string",
+      "description": "所属项目标识"
+    },
+    "score_version": {
+      "type": "string",
+      "description": "评分规则版本（第 11.8 节）"
+    },
+    "weight_version": {
+      "type": "string",
+      "description": "权重版本（第 11.8 节）"
+    },
+    "analyzer_version": {
+      "type": "string",
+      "description": "分析器版本（第 11.8 节）"
+    },
+    "sample_set_version": {
+      "type": ["string", "null"],
+      "description": "样本集版本（第 11.8 节）"
+    },
+    "bgs": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "BGS 分数；缺失为 null"
+    },
+    "grs": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100
+    },
+    "gas": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100
+    },
+    "overall": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "综合 GEO 指数，不替代三个分项"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["SCORED", "PROVISIONAL", "NOT_MEASURED"],
+      "description": "评分状态（第 7.10 / 11.7 节）"
+    },
+    "sample_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "calculated_at": {
+      "type": "string",
+      "description": "计算时间（ISO 8601）"
+    },
+    "dimensions": {
+      "type": "object",
+      "description": "各分项维度明细，值为 0–100 或 null"
+    },
+    "components": {
+      "type": "object",
+      "description": "综合分的三个分项快照"
+    }
+  }
+}
