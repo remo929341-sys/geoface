@@ -1,0 +1,9 @@
+# GeoLook 核心依赖（依据源码真实 import 盘点，不含推测）
+# 核对命令：grep -rhoE '^(from|import) [A-Za-z_][A-Za-z0-9_]*' --include='*.py' scripts/ tests/
+# 第三方 import 仅 requests / bs4 / lxml，其余均为标准库或项目内模块。
+requests>=2.31,<3
+beautifulsoup4>=4.12,<5
+lxml>=4.9,<6
+
+# 测试与开发依赖
+pytest>=8,<10
