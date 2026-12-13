@@ -78,8 +78,11 @@ class JobsTest(unittest.TestCase):
 
     def test_stop_fallback_by_pid(self):
         self._write_job("orphan1234567", pid=31337)
-        with mock.patch.object(J.os, "getpgid", return_value=31337) as g, \
-             mock.patch.object(J.os, "killpg") as k:
+        # create=True: Windows 的 os 没有 getpgid/killpg，但本测试验证的是 stop()
+        # 的兜底编排逻辑（取 pid → 杀进程组 → 回写 stopped），与平台无关；
+        # 用 mock 补足这两个 POSIX 属性即可让同一条逻辑在 Windows 上被测到。
+        with mock.patch.object(J.os, "getpgid", return_value=31337, create=True) as g, \
+             mock.patch.object(J.os, "killpg", create=True) as k:
             ok = J.stop("orphan1234567")
         self.assertTrue(ok)
         g.assert_called_once_with(31337)

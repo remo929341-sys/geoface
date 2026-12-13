@@ -105,11 +105,15 @@ class TestWriteEnv(unittest.TestCase):
             root = Path(td)
             with mock.patch.object(DB.G, "ROOT", root):
                 with mock.patch.dict(os.environ, {}, clear=False):
-                    DB.write_env({"GLM_MODEL": "glm-test-1"})
+                    # 权限收紧的意图是"chmod 到 0o600"。Windows 的 chmod 不支持
+                    # POSIX 0o600 语义，直接读 st_mode 恒为 0o666 会误报；改为断言
+                    # 这个平台无关的调用本身，真正守住"密钥文件按 0o600 收紧"。
+                    with mock.patch.object(Path, "chmod") as chmod:
+                        DB.write_env({"GLM_MODEL": "glm-test-1"})
+                    chmod.assert_called_once_with(0o600)
                     self.assertEqual(os.environ.get("GLM_MODEL"), "glm-test-1")
                     text = (root / ".env").read_text()
                     self.assertIn("GLM_MODEL=glm-test-1", text)
-                    self.assertEqual((root / ".env").stat().st_mode & 0o777, 0o600)
                     # 与调用链联动：写完 model_for 立即取到新值
                     self.assertEqual(S.model_for("glm"), "glm-test-1")
                     # 空值 = 删除：文件行消失、进程环境回落
