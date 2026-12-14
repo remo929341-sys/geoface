@@ -321,6 +321,222 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
 
+    # ------------------------------------------------------------ V1.3 /api/v1/
+    # 方案 11.1/11.2：保留现有 Handler，在 Handler 内增加 /api/v1/ 路径分发，
+    # 不新建 api/routes/ 目录或多套路由文件。统一响应/错误/分页契约见 11.7。
+    def _v1_ok(self, data, code: int = 200):
+        return self._json({"success": True, "data": data}, code)
+
+    def _v1_err(self, code: int, err_code: str, message: str, details=None):
+        err = {"code": err_code, "message": message}
+        if details is not None:
+            err["details"] = details
+        return self._json({"success": False, "error": err}, code)
+
+    @staticmethod
+    def _v1_page(q: dict, items: list) -> dict:
+        """列表统一分页（11.7）：limit/offset 有界，返回 total。"""
+        try:
+            limit = int(q.get("limit", [50])[0])
+            offset = int(q.get("offset", [0])[0])
+        except (ValueError, IndexError):
+            limit, offset = 50, 0
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        return {"items": items[offset:offset + limit], "total": len(items),
+                "limit": limit, "offset": offset}
+
+    def _api_v1(self, method: str, p: str, q: dict, body: dict):
+        """V1.3 新版接口统一入口（11.3 规划表）。"""
+        from services import (
+            AnalysisService, EvaluationService, ProjectService,
+            ReviewService, ScoreService,
+        )
+        from core.exceptions import ProjectNotFoundError
+        from services.score_service import ScoreServiceError
+        from services.review_service import ReviewServiceError
+        from services.evaluation_service import EvaluationServiceError
+
+        def resolve(identifier):
+            return ProjectService(root=self._v1_root()).resolve(identifier)
+
+        path = p[len("/api/v1/"):]
+
+        # ---- 首页总览 / 趋势（11.4 页面 1 / 5）----
+        if method == "GET" and path == "dashboard/overview":
+            return self._v1_ok({"projects": list_projects()})
+        if method == "GET" and path == "dashboard/trends":
+            slug = (q.get("project_code") or q.get("slug") or [None])[0]
+            if not slug:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(slug)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{slug}")
+            d = project(slug)
+            return self._v1_ok({"verify_history": d.get("verify_history", []),
+                                "analytics": d.get("analytics")})
+
+        # ---- 项目（11.3）----
+        if method == "GET" and path == "projects":
+            try:
+                rows = [ProjectService(root=self._v1_root()).get(proj["slug"])
+                        for proj in list_projects()]
+                return self._v1_ok(self._v1_page(q, rows))
+            except Exception as e:  # noqa: BLE001
+                return self._v1_err(500, "INTERNAL_ERROR", str(e))
+        if method == "GET" and path.startswith("projects/"):
+            ident = path[len("projects/"):]
+            try:
+                return self._v1_ok(ProjectService(root=self._v1_root()).get(ident))
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+
+        # ---- 分析（11.3 / 11.5：project_id 过滤兼容 code/slug）----
+        if method == "GET" and path == "analyses":
+            ident = (q.get("project_id") or q.get("project_code") or q.get("slug") or [None])[0]
+            sample_id = (q.get("sample_id") or [None])[0]
+            rows = []
+            for proj in list_projects():
+                slug = proj["slug"]
+                if ident:
+                    try:
+                        if resolve(ident) != slug:
+                            continue
+                    except ProjectNotFoundError:
+                        return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+                for a in AnalysisService(root=self._v1_root()).read_all(slug):
+                    rows.append(a)
+            if sample_id:
+                rows = [a for a in rows if a.get("sample_id") == sample_id]
+            return self._v1_ok(self._v1_page(q, rows))
+        if method == "GET" and path.startswith("analyses/"):
+            aid = path[len("analyses/"):]
+            for proj in list_projects():
+                slug = proj["slug"]
+                for a in AnalysisService(root=self._v1_root()).read_all(slug):
+                    if a.get("analysis_id") == aid:
+                        return self._v1_ok(a)
+            return self._v1_err(404, "ANALYSIS_NOT_FOUND", f"分析不存在：{aid}")
+
+        # ---- 审核（11.3）----
+        if method == "GET" and path == "reviews/pending":
+            ident = (q.get("project_code") or q.get("slug") or [None])[0]
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            return self._v1_ok(self._v1_page(q, ReviewService(root=self._v1_root()).list_pending(slug)))
+        if method == "POST" and path == "reviews":
+            ident = body.get("project_code") or body.get("slug")
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            try:
+                ann = ReviewService(root=self._v1_root()).submit_review(slug, body)
+            except ReviewServiceError as e:
+                return self._v1_err(400, "INVALID_REVIEW", str(e))
+            return self._v1_ok({"annotation": ann}, code=201)
+
+        # ---- 评分（11.3 / 9.5）----
+        if method == "GET" and path == "scores/latest":
+            ident = (q.get("project_code") or q.get("slug") or [None])[0]
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            score = ScoreService(root=self._v1_root()).latest(slug)
+            if score is None:
+                return self._v1_err(404, "SCORE_NOT_FOUND", "该项目暂无评分")
+            return self._v1_ok(score)
+        if method == "POST" and path == "scores/run":
+            ident = body.get("project_code") or body.get("slug")
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            # 不可计算直接拒绝，不创建任务、不伪造零分（9.5 / 数据保护）
+            report = ScoreService(root=self._v1_root()).computability_report(slug)
+            if not report["computable"]:
+                return self._v1_err(422, "NOT_COMPUTABLE", "评分输入不足，无法计算",
+                                    details={"reasons": report["reasons"]})
+            params = {}
+            if body.get("score_version"):
+                params["score-version"] = body["score_version"]
+            if body.get("sample_set"):
+                params["sample-set"] = body["sample_set"]
+            try:
+                job = J.start(slug, "score", params)  # task_id 唯一来自 jobs.py（17.4）
+            except RuntimeError as e:  # 已有任务在跑
+                return self._v1_err(409, "JOB_RUNNING", str(e))
+            return self._v1_ok({"task_id": job["id"], "status": job["status"],
+                                "message": "评分任务已提交"}, code=202)
+
+        # ---- 实验（11.3）----
+        if method == "GET" and path == "experiments":
+            rows = []
+            for proj in list_projects():
+                rows.extend(EvaluationService(root=self._v1_root()).list_experiments(proj["slug"]))
+            return self._v1_ok(self._v1_page(q, rows))
+        if method == "GET" and path.startswith("experiments/"):
+            eid = path[len("experiments/"):]
+            ident = (q.get("project_code") or q.get("slug") or [None])[0]
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            try:
+                exp = EvaluationService(root=self._v1_root()).load_experiment(slug, eid)
+            except EvaluationServiceError:
+                return self._v1_err(404, "EXPERIMENT_NOT_FOUND", f"实验不存在：{eid}")
+            return self._v1_ok(exp)
+        if method == "POST" and path.endswith("/evaluate") and path.startswith("experiments/"):
+            eid = path[len("experiments/"):-len("/evaluate")]
+            ident = body.get("project_code") or body.get("slug")
+            if not ident:
+                return self._v1_err(400, "MISSING_PARAM", "缺少 project_code")
+            try:
+                slug = resolve(ident)
+            except ProjectNotFoundError:
+                return self._v1_err(404, "PROJECT_NOT_FOUND", f"项目不存在：{ident}")
+            cells = body.get("cell_values") or {}
+            metrics = body.get("metric_names")
+            try:
+                saved = EvaluationService(root=self._v1_root()).evaluate_and_save(
+                    slug, eid, cells, metric_names=metrics)
+            except EvaluationServiceError as e:
+                return self._v1_err(400, "EVALUATION_FAILED", str(e))
+            return self._v1_ok(saved)
+
+        # ---- 任务查询（11.3 / 17.4，复用 jobs.py）----
+        if method == "GET" and path.startswith("tasks/"):
+            tid = path[len("tasks/"):]
+            job = J.get(tid)
+            if job is None:
+                return self._v1_err(404, "TASK_NOT_FOUND", f"任务不存在：{tid}")
+            return self._v1_ok({"task_id": job.get("id"), "status": job.get("status"),
+                                "created_at": job.get("started_at"),
+                                "updated_at": job.get("finished_at"),
+                                "error": job.get("error")})
+
+        return self._v1_err(404, "NOT_FOUND", f"未知接口：{method} /api/v1/{path}")
+
+    @staticmethod
+    def _v1_root():
+        """Service 根路径：与现有 dashboard 的数据根一致（G.ROOT）。"""
+        return G.ROOT
+
     # ------------------------------------------------------------ GET
     def do_GET(self):
         if not self._auth():
@@ -328,6 +544,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p, q = unquote(u.path), parse_qs(u.query)
         try:
+            if p.startswith("/api/v1/"):
+                return self._api_v1("GET", p, q, {})
             if p in ("/", "/index.html"):
                 return self._send(200, UI.read_bytes(), "text/html; charset=utf-8")
             if p == "/api/projects":
@@ -508,6 +726,9 @@ class Handler(BaseHTTPRequestHandler):
         p = unquote(urlparse(self.path).path)
         try:
             body = self._body()
+
+            if p.startswith("/api/v1/"):
+                return self._api_v1("POST", p, {}, body)
 
             if p == "/api/task":
                 missing = [k for k in ("slug", "id", "status") if k not in body]

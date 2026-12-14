@@ -9,6 +9,7 @@ from .evaluation_service import EvaluationService, EvaluationServiceError
 from .project_service import ProjectService, ProjectServiceError
 from .sample_service import SampleService, SampleServiceError
 from .analysis_service import AnalysisService, AnalysisServiceError, validate_analysis
+from .review_service import ReviewService, ReviewServiceError
 from .migration_service import (
     MigrationService, FIELD_MAP, SCORE_STATUS_MAP, ANALYSIS_STATUS_MAP, map_status,
 )
@@ -19,5 +20,6 @@ __all__ = [
     "ProjectService", "ProjectServiceError",
     "SampleService", "SampleServiceError",
     "AnalysisService", "AnalysisServiceError", "validate_analysis",
+    "ReviewService", "ReviewServiceError",
     "MigrationService", "FIELD_MAP", "SCORE_STATUS_MAP", "ANALYSIS_STATUS_MAP", "map_status",
 ]

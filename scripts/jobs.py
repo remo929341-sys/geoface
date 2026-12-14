@@ -41,6 +41,10 @@ ACTIONS: dict[str, dict] = {
                  "desc": "llms.txt / JSON-LD / 片段 / 大纲"},
     "lint":     {"label": "初稿风险检查", "args": [], "desc": "查 AI 初稿的编造风险"},
     "report":   {"label": "生成报告", "args": [], "desc": "Markdown + HTML"},
+    # V1.3 阶段 5：评分异步动作（方案 9.5 / 17）。复用 cmd_score 与现有任务机制，
+    # task_id 仍由 start() 唯一生成；不可计算项目的拦截在 API 层 computability_report 完成。
+    "score":    {"label": "GEO 评分", "args": ["--score-version", "--sample-set"],
+                 "desc": "计算 BGS/GRS/GAS 与综合分并项目级落盘"},
     "verify":   {"label": "自动验收", "args": ["--no-recrawl"], "desc": "重抓并判定工单是否闭环",
                  "slow": True},
     "deliver":  {"label": "打包交付", "args": [], "desc": "客户交付包"},
