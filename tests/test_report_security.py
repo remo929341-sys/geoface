@@ -103,6 +103,7 @@ class TestV12Sections(unittest.TestCase):
         self.assertIn("暂定", sec)
         self.assertIn("未测", sec)
 
+
     def test_recommendation_section(self):
         metrics = {"platforms": {
             "ds": {"label": "深度求索", "samples": 10, "mention_rate": 0.2,
@@ -152,6 +153,40 @@ class TestV12Sections(unittest.TestCase):
         html = R.build_html("t", sec, [])
         self.assertNotIn("<script>", html)
         self.assertNotIn('href="javascript:', html)
+
+
+class TestRule5DualStatus(unittest.TestCase):
+    """不可变更规则 5：报告与导出须同时展示计算态与输入完整性态（只读展示）。"""
+
+    def test_both_status_dimensions_shown(self):
+        score = {"status": "SCORED", "input_completeness_status": "PROVISIONAL",
+                 "bgs": 26.89, "grs": 26.09, "gas": 60.0, "overall": 31.66,
+                 "sample_count": 90}
+        sec = R.build_v12_sections(score=score)
+        self.assertIn("计算状态 status", sec)
+        self.assertIn("SCORED", sec)
+        self.assertIn("输入完整性状态 input_completeness_status", sec)
+        self.assertIn("PROVISIONAL", sec)
+
+    def test_scored_with_incomplete_evidence_warns(self):
+        # 这正是规则 5 要防止的误解：SCORED 但证据不完整必须显式提示
+        score = {"status": "SCORED", "input_completeness_status": "PROVISIONAL",
+                 "overall": 31.66, "sample_count": 90}
+        sec = R.build_v12_sections(score=score)
+        self.assertIn("不代表证据完整", sec)
+
+    def test_limitations_disclose_incompleteness_separately(self):
+        score = {"status": "SCORED", "input_completeness_status": "PROVISIONAL",
+                 "overall": 31.66, "sample_count": 90}
+        sec = R.build_v12_sections(score=score)
+        self.assertIn("输入完整性状态为 PROVISIONAL", sec)
+
+    def test_backward_compat_no_ic_field(self):
+        # 历史报告无 input_completeness_status 字段：显示"—"，不崩溃、不伪造状态
+        score = {"status": "SCORED", "overall": 71.5, "sample_count": 40}
+        sec = R.build_v12_sections(score=score)
+        self.assertIn("输入完整性状态 input_completeness_status", sec)
+        self.assertIn("—", sec)
 
 
 class TestComputeNotInReport(unittest.TestCase):

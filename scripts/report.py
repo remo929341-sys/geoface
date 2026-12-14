@@ -318,8 +318,15 @@ def _v12_score_section(score: dict | None) -> list[str]:
         return L
     score_v = score.get("score_version") or "—"
     status = score.get("status") or "—"
-    L += [f"- 评分版本：`{cell(score_v)}`；状态：**{cell(status)}**；样本量：{score.get('sample_count', 0)}"
+    # 规则 5：计算态 status 与输入完整性态 input_completeness_status 为两个独立维度，
+    # 必须同时展示，避免只显示 SCORED 造成"证据完整"的误解。仅展示已落盘字段，不计算。
+    ic_status = score.get("input_completeness_status") or "—"
+    L += [f"- 评分版本：`{cell(score_v)}`；计算状态 status：**{cell(status)}**；"
+          f"输入完整性状态 input_completeness_status：**{cell(ic_status)}**；"
+          f"样本量：{score.get('sample_count', 0)}"
           + (f"；样本集版本：`{cell(score['sample_set_version'])}`" if score.get("sample_set_version") else ""), ""]
+    if ic_status not in ("SCORED", "—"):
+        L += [f"> 提示：计算态为 {cell(status)} 不代表证据完整；输入完整性为 {cell(ic_status)}，部分维度未测。", ""]
     L += ["| 维度 | 分数 | 口径 |", "|---|---:|---|"]
     dims_def = {
         "bgs": "BGS 品牌可见性（第 11.2 节）",
@@ -446,6 +453,11 @@ def _v12_limitations_section(score: dict | None, evidence: list,
         items.append(f"评分为暂定（PROVISIONAL）：样本量 {score.get('sample_count', 0)} 或数据完整性不足。")
     elif score.get("status") == "NOT_MEASURED":
         items.append("评分状态为 NOT_MEASURED：缺少必要数据，无法计算。")
+    # 规则 5：输入完整性态独立于计算态披露；status=SCORED 但证据不完整时须点明。
+    ic = score.get("input_completeness_status") if score else None
+    if ic and ic != "SCORED":
+        items.append(f"输入完整性状态为 {ic}：部分维度未测，计算态为 "
+                     f"{score.get('status', '—')} 不代表证据完整。")
     if not evidence:
         items.append("缺少结构化证据，引用与事实结论不足以追溯。")
     if not experiment:
