@@ -167,3 +167,113 @@ class ScoreService:
         """取该项目最近一次评分（按落盘文件的 dictionary 顺序）。"""
         rows = self.scores.list(project_id)
         return rows[-1] if rows else None
+
+    # -- V1.3 阶段 3：评分输入完整性检查与可计算性报告（方案 8.6 / 9.1）--
+    # 只读检查，不写任何分数；输入缺失按 8.6 标记，绝不臆造数据或以 0 替代。
+    def computability_report(self, project_id: str) -> dict:
+        """检查 BGS/GRS/GAS 三路输入是否齐备，返回结构化可计算性报告。
+
+        判定口径完全复用本服务现有输入读取链路（compute 所用同一批 loader/repo），
+        不新增数据源、不调用评分公式。每路独立判定：
+          - BGS：需去重后的样本聚合（agg）产生观测；factcheck 缺失→A 维未测（PROVISIONAL）。
+          - GRS：需 audit.json 的 pages[].dimensions；factcheck 缺失→FactConsistency 未测。
+          - GAS：需 evidence 证据等级或 agg 的引用聚合；factcheck 缺失→FactConsistency 未测。
+        整体 computable=任一路至少有一维可测；全部不可测→NOT_MEASURED，不可评分。
+        """
+        if not self.projects.exists(project_id):
+            return {
+                "project_id": project_id, "computable": False,
+                "status": V.STATUS_NOT_MEASURED, "reasons": [f"项目不存在：{project_id}"],
+                "inputs": {}, "bgs": {"status": V.STATUS_NOT_MEASURED, "reasons": ["项目不存在"]},
+                "grs": {"status": V.STATUS_NOT_MEASURED, "reasons": ["项目不存在"]},
+                "gas": {"status": V.STATUS_NOT_MEASURED, "reasons": ["项目不存在"]},
+            }
+
+        cfg = self.projects.get(project_id)
+        rows = S.dedup_rows(self.samples.read_all(project_id))
+        agg = S.aggregate(rows, cfg) if rows else {}
+        audit = self._audit_loader(project_id) or {}
+        factcheck = self._factcheck_loader(project_id) or []
+        evidence = self._read_all_evidence(project_id)
+
+        has_samples = bool(rows) and any(
+            isinstance(p, dict) and p.get("mention_rate") is not None for p in agg.values())
+        has_audit = any(isinstance(p, dict) and isinstance(p.get("dimensions"), dict)
+                        for p in (audit.get("pages") or []))
+        has_evidence = any(isinstance(e, dict) and e.get("evidence_grade") in
+                           ("A", "B", "C", "D", "E") for e in evidence)
+        has_cite_agg = any(isinstance(p, dict) and p.get("own_domain_cite_rate") is not None
+                           for p in agg.values())
+        has_factcheck = any(f.get("state") in ("一致", "被说错", "缺失") for f in factcheck)
+
+        inputs = {
+            "samples": {"available": bool(rows), "count": len(rows)},
+            "aggregate": {"available": bool(agg)},
+            "audit": {"available": has_audit},
+            "factcheck": {"available": has_factcheck, "count": len(factcheck)},
+            "evidence": {"available": has_evidence, "count": len(evidence)},
+        }
+
+        def dims_status(has_required: bool, has_fc: bool) -> dict:
+            if not has_required:
+                return {"status": V.STATUS_NOT_MEASURED}
+            return {"status": V.STATUS_SCORED if has_fc else V.STATUS_PROVISIONAL}
+
+        bgs = dims_status(has_samples, has_factcheck)
+        bgs["reasons"] = ([] if has_samples else ["缺少有效样本聚合（BGS 无可观测维度）"]) + \
+            ([] if has_factcheck else ["缺少 factcheck，事实准确性 A 维未测"])
+        grs = dims_status(has_audit, has_factcheck)
+        grs["reasons"] = ([] if has_audit else ["缺少 audit.json 页面诊断（GRS 无可观测维度）"]) + \
+            ([] if has_factcheck else ["缺少 factcheck，事实一致性维未测"])
+        gas_required = has_evidence or has_cite_agg
+        gas = dims_status(gas_required, has_factcheck)
+        gas["reasons"] = ([] if gas_required else ["缺少 evidence 证据等级或引用聚合（GAS 无可观测维度）"]) + \
+            ([] if has_factcheck else ["缺少 factcheck，事实一致性维未测"])
+
+        statuses = [bgs["status"], grs["status"], gas["status"]]
+        if all(s == V.STATUS_NOT_MEASURED for s in statuses):
+            overall = V.STATUS_NOT_MEASURED
+        elif any(s == V.STATUS_PROVISIONAL for s in statuses) or not has_factcheck or len(rows) < V.MIN_SAMPLES_DEFAULT:
+            overall = V.STATUS_PROVISIONAL
+        else:
+            overall = V.STATUS_SCORED
+
+        reasons: list[str] = []
+        for name, part in (("BGS", bgs), ("GRS", grs), ("GAS", gas)):
+            for r in part["reasons"]:
+                reasons.append(f"{name}：{r}")
+
+        return {
+            "project_id": project_id,
+            "computable": overall != V.STATUS_NOT_MEASURED,
+            "status": overall,
+            "inputs": inputs,
+            "bgs": bgs, "grs": grs, "gas": gas,
+            "reasons": reasons,
+        }
+
+    def score_project(self, project_id: str, score_version: str = V.SCORE_VERSION,
+                      sample_set: str | None = None) -> dict:
+        """评分编排（方案 8.7 / 阶段 3）：先检查输入，可算则调 compute 落盘，
+        不可算则返回带原因的报告，不写任何分数、不伪造零分。
+
+        返回 {computable, status, project_id, reasons, score|None}。
+        compute() 原契约不变（无样本仍抛 ScoreServiceError），本方法在上游拦截。
+        """
+        report = self.computability_report(project_id)
+        if not report["computable"]:
+            return {
+                "computable": False, "status": V.STATUS_NOT_MEASURED,
+                "project_id": project_id, "reasons": report["reasons"], "score": None,
+            }
+        try:
+            score = self.compute(project_id, score_version=score_version, sample_set=sample_set)
+        except ScoreServiceError as exc:
+            return {
+                "computable": False, "status": V.STATUS_NOT_MEASURED,
+                "project_id": project_id, "reasons": [str(exc)], "score": None,
+            }
+        return {
+            "computable": True, "status": score["status"], "project_id": project_id,
+            "reasons": report["reasons"], "score": score,
+        }
