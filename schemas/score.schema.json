@@ -67,7 +67,12 @@
     "status": {
       "type": "string",
       "enum": ["SCORED", "PROVISIONAL", "NOT_MEASURED"],
-      "description": "评分状态（第 7.10 / 11.7 节）"
+      "description": "评分计算状态（第 7.10 / 11.7 节），由 compute() 按既有规则判定，与输入完整性状态是不同维度"
+    },
+    "input_completeness_status": {
+      "type": "string",
+      "enum": ["SCORED", "PROVISIONAL", "NOT_MEASURED"],
+      "description": "输入完整性状态（方案 8.6），取自 computability_report()，与 status（评分计算状态）为两个独立维度；历史评分文件可缺省此字段"
     },
     "sample_count": {
       "type": "integer",

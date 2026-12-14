@@ -131,7 +131,11 @@ class ScoreService:
             "grs": g["grs"],
             "gas": a["gas"],
             "overall": o["overall"],
+            # 两个独立维度（用户不可变更规则 2/4）：
+            # status = 评分计算状态，仍由现有 compute()/overall 按方案 11.7 判定（规则 3 不变）；
+            # input_completeness_status = 输入完整性状态，取自 computability_report，两者不得混为一个字段。
             "status": o["status"],
+            "input_completeness_status": self.computability_report(project_id)["status"],
             "sample_count": sample_count,
             "calculated_at": meta["calculated_at"],
             "dimensions": {

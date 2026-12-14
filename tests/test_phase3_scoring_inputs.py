@@ -157,6 +157,39 @@ class TestScoreProject(_Base):
         with self.assertRaises(ScoreServiceError):
             self.svc().compute("demo")
 
+    def test_two_independent_status_dimensions(self):
+        """不可变更规则 2/4：评分计算态与输入完整性态是两个独立字段。"""
+        self.pr.save("demo", _cfg())
+        self.sr.append("demo", "2026-12-14", [_row()])
+        score = self.svc().score_project("demo")["score"]
+        # 两个字段都存在且互不混淆
+        self.assertIn("status", score)
+        self.assertIn("input_completeness_status", score)
+        # 完整性态必须等于同项目 computability_report 的判定（单一来源）
+        report_status = self.svc().computability_report("demo")["status"]
+        self.assertEqual(score["input_completeness_status"], report_status)
+        # 缺 factcheck → 完整性态 PROVISIONAL；计算态仍按既有 11.7 规则（样本不足亦 PROVISIONAL）
+        self.assertEqual(score["input_completeness_status"], V.STATUS_PROVISIONAL)
+
+    def test_two_status_fields_can_differ(self):
+        """规则 2：两维度可合法不同（此处样本足够但输入不全，验证字段独立不串写）。"""
+        self.pr.save("demo", _cfg())
+        many = []
+        for i in range(V.MIN_SAMPLES_DEFAULT):
+            r = _row()
+            r["question_id"] = f"Q{i}"  # 去重键之一，确保 30 条不被合并
+            many.append(r)
+        self.sr.append("demo", "2026-12-14", many)
+        self.er.append("demo", "2026-12-14", [_evidence()])  # GAS 有实测
+        audit = {"pages": [{"dimensions": {"可抓取性": 12, "内容长度": 12, "结构规范": 16,
+                                            "可抽取块": 20, "权威信号": 12, "对题性": 8}}]}
+        score = self.svc(audit=audit).score_project("demo")["score"]  # GRS 有实测；factcheck 仍缺
+        # 计算态：样本达标且三分项有实测 → SCORED（既有规则不变）
+        self.assertEqual(score["status"], V.STATUS_SCORED)
+        # 完整性态：仍缺 factcheck → PROVISIONAL，两字段确实分离
+        self.assertEqual(score["input_completeness_status"], V.STATUS_PROVISIONAL)
+        self.assertNotEqual(score["status"], score["input_completeness_status"])
+
     def test_formula_and_project_granularity(self):
         """综合分公式 0.60/0.25/0.15 不变；Score 归属项目级。"""
         from scoring.overall import compute as overall_compute
