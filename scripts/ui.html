@@ -4,8 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Geo分析 · 生成式引擎优化平台</title>
+<script>
+/* 主题初始化：首屏前确定 data-theme，避免暗/亮闪烁。
+ * 优先级：用户显式选择(localStorage geolook.theme) > 系统偏好 > 默认暗色。
+ * 不写任何业务数据；只操作 documentElement 属性与一个偏好键。 */
+(function(){
+  var t=null;
+  try{t=localStorage.getItem('geolook.theme')}catch(e){}
+  if(t!=='dark'&&t!=='light'){
+    var prefersLight=false;
+    try{prefersLight=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches}catch(e){}
+    t=prefersLight?'light':'dark';
+  }
+  document.documentElement.setAttribute('data-theme',t);
+})();
+function getTheme(){return document.documentElement.getAttribute('data-theme')==='light'?'light':'dark'}
+function setTheme(t){
+  if(t!=='dark'&&t!=='light')return;
+  document.documentElement.setAttribute('data-theme',t);
+  try{localStorage.setItem('geolook.theme',t)}catch(e){}
+  var box=document.getElementById('themeSeg');
+  if(box){box.querySelectorAll('[data-theme-opt]').forEach(function(b){
+    b.classList.toggle('on',b.getAttribute('data-theme-opt')===t)
+  })}
+}
+</script>
 <style>
-/* Nocturne 设计系统令牌（取自设计稿 styles.css，暗色单主题） */
+/* Nocturne 设计系统令牌（取自设计稿 styles.css）
+ * 暗色为默认主题（:root 原值不变，保证既有视觉零回归）；
+ * html[data-theme="light"] 覆盖为亮色。所有语义色均走变量，不硬编码。 */
 :root{
   --bg:#161826; --surface:#232532; --side:#1b1d2b; --deep:#1b1d2b;
   --text:#e9e9ed; --t400:#b2b6ca; --t500:#9397ab; --t600:#75798c; --t700:#595d6c;
@@ -16,6 +43,63 @@
   --r-md:8px; --r-lg:14px;
   --sh-sm:0 0 0 1px #3f424d; --sh-md:0 0 0 1px #595d6c,0 6px 18px rgba(0,0,0,.55);
   --font:"Inter",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  /* 语义色：由硬编码颜色抽取，亮/暗主题各自覆盖 */
+  --on-accent:#15172a;        /* 强调色底上的文字 */
+  --hover-wash:rgba(233,233,237,.07);  /* 通用 hover 底 */
+  --hover-strong:rgba(233,233,237,.12);
+  --accent-wash:rgba(145,132,217,.12); /* 强调色淡底 */
+  --accent-wash-2:rgba(145,132,217,.10);
+  --accent-sel:rgba(145,132,217,.3);   /* 选中文本底 */
+  --tab-cnt-bg:rgba(233,233,237,.10);  /* 计数徽标底 */
+  --tab-on-cnt:rgba(21,23,42,.22);     /* 选中计数底 */
+  --field-label:rgba(233,233,237,.7);  /* 表单标签 */
+  --input-hover:rgba(233,233,237,.45); /* 输入框 hover 边框 */
+  --row-hover:rgba(233,233,237,.04);   /* 表格行 hover */
+  --nav-hover:rgba(233,233,237,.05);   /* 导航 hover */
+  --side-inner:rgba(233,233,237,.10);  /* 侧栏内描边 */
+  --mask:rgba(41,43,49,.6);            /* 模态遮罩 */
+  --err:#d55;                          /* 错误提示 */
+  --warn:#e7c266;                      /* 部分/警告 */
+  --fg-on-dark:#f3f5fe;                /* 深色底上的浅字（tag/pill） */
+  --fg-on-dark-2:#e4e7f5;
+  --fg-excerpt:#cfd3e5;                /* 摘要文字 */
+  --grid-line:#3f424d;                 /* 图表网格线 */
+  --chart-accent:#9184d9;              /* 图表强调 */
+  --chart-muted:#595d6c;               /* 图表次级 */
+  --scroll-thumb:#3f424d;              /* 滚动条 */
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f5f6fa; --surface:#ffffff; --side:#eef0f6; --deep:#f0f2f8;
+  --text:#1e2130; --t400:#454a5e; --t500:#5f6579; --t600:#71778a; --t700:#8a8fa0;
+  --accent:#6355bd; --a100:#3a2f7a; --a300:#4c3f9c; --a400:#7a6bd4;
+  --a700:#4c3f9c; --a800:#e7e2fb; --a900:#efecfc;
+  --n800:#d8dbe6; --n900:#e7e9f0;
+  --divider:rgba(30,33,48,0.14); --line:rgba(30,33,48,0.09);
+  --sh-sm:0 0 0 1px #d8dbe6; --sh-md:0 0 0 1px #c9cddb,0 6px 20px rgba(30,33,48,.12);
+  --on-accent:#ffffff;
+  --hover-wash:rgba(30,33,48,.05);
+  --hover-strong:rgba(30,33,48,.08);
+  --accent-wash:rgba(99,85,189,.10);
+  --accent-wash-2:rgba(99,85,189,.08);
+  --accent-sel:rgba(99,85,189,.25);
+  --tab-cnt-bg:rgba(30,33,48,.08);
+  --tab-on-cnt:rgba(255,255,255,.28);
+  --field-label:rgba(30,33,48,.7);
+  --input-hover:rgba(30,33,48,.45);
+  --row-hover:rgba(30,33,48,.035);
+  --nav-hover:rgba(30,33,48,.05);
+  --side-inner:rgba(30,33,48,.10);
+  --mask:rgba(30,33,48,.38);
+  --err:#c62828;
+  --warn:#a87400;
+  --fg-on-dark:#1e2130;
+  --fg-on-dark-2:#333849;
+  --fg-excerpt:#454a5e;
+  --grid-line:#c9cddb;
+  --chart-accent:#6355bd;
+  --chart-muted:#9aa0b0;
+  --scroll-thumb:#c1c6d4;
 }
 *,*::before,*::after{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 var(--font)}
@@ -23,10 +107,10 @@ h1,h2,h3,h4{font-weight:500;line-height:1.12;letter-spacing:-.015em;margin:0 0 6
 h2{font-size:32px} h3{font-size:25px} h4{font-size:20px}
 p{margin:0 0 8px}
 a{color:var(--accent);text-underline-offset:3px}
-::selection{background:rgba(145,132,217,.3)}
+::selection{background:var(--accent-sel)}
 :focus{outline:none} :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 ::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-thumb{background:#3f424d;border-radius:8px}
+::-webkit-scrollbar-thumb{background:var(--grid-line);border-radius:8px}
 ::-webkit-scrollbar-track{background:transparent}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
@@ -34,22 +118,22 @@ a{color:var(--accent);text-underline-offset:3px}
   border:1px solid transparent;padding:7px 12px;border-radius:var(--r-md);text-decoration:none}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn-primary{color:var(--accent);border-color:var(--accent)}
-.btn-primary:hover{background:rgba(145,132,217,.12)}
+.btn-primary:hover{background:var(--accent-wash)}
 .btn-secondary{border-color:var(--divider)}
-.btn-secondary:hover{background:rgba(233,233,237,.07)}
+.btn-secondary:hover{background:var(--hover-wash)}
 .btn-ghost{color:var(--accent);padding-inline:4px}
-.btn-ghost:hover{background:rgba(145,132,217,.10)}
+.btn-ghost:hover{background:var(--accent-wash-2)}
 .btn-block{width:100%}
 .card{display:flex;flex-direction:column;gap:6px;padding:16px;border-radius:var(--r-md);background:var(--surface)}
 .elev{box-shadow:var(--sh-sm)}
 .kicker{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:8px}
 .tag{display:inline-flex;align-items:center;font-size:11px;letter-spacing:.02em;padding:3px 10px;border-radius:6px;white-space:nowrap}
 .tag-accent{background:var(--a800);color:var(--a100)}
-.tag-neutral{background:var(--n800);color:#f3f5fe}
+.tag-neutral{background:var(--n800);color:var(--fg-on-dark)}
 .tag-dim{background:var(--n900);color:var(--t500)}
 .tag-outline{border:1px solid var(--accent);color:var(--accent);background:transparent}
 .pill-good{background:var(--a900);color:var(--a300)}
-.pill-warn{background:var(--n800);color:#e4e7f5}
+.pill-warn{background:var(--n800);color:var(--fg-on-dark-2)}
 .tbl{overflow-x:auto}
 .tbl .table{min-width:820px}
 .table{width:100%;border-collapse:collapse;font-size:14px}
@@ -59,12 +143,12 @@ a{color:var(--accent);text-underline-offset:3px}
 .table thead tr{background:linear-gradient(to right,transparent,var(--divider) 48px,var(--divider) calc(100% - 48px),transparent) no-repeat bottom/100% 1px}
 .table tbody tr{background:linear-gradient(to right,transparent,var(--line) 48px,var(--line) calc(100% - 48px),transparent) no-repeat bottom/100% 1px}
 .table tbody tr:hover{background:
-  linear-gradient(rgba(233,233,237,.04),rgba(233,233,237,.04)) no-repeat 0 0/100% 100%,
+  linear-gradient(var(--row-hover),var(--row-hover)) no-repeat 0 0/100% 100%,
   linear-gradient(to right,transparent,var(--line) 48px,var(--line) calc(100% - 48px),transparent) no-repeat bottom/100% 1px}
-.field>label{display:block;font-size:12px;margin-bottom:5px;color:rgba(233,233,237,.7)}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:var(--field-label)}
 .input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--text);
   caret-color:var(--accent);background:var(--surface);border:1px solid var(--divider);border-radius:var(--r-md)}
-.input:hover{border-color:rgba(233,233,237,.45)}
+.input:hover{border-color:var(--input-hover)}
 .input:focus-visible{border-color:var(--accent);outline-offset:0}
 textarea.input{min-height:90px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.7}
 .seg{display:inline-flex;overflow:hidden;border:1px solid var(--divider);border-radius:var(--r-md)}
@@ -72,13 +156,13 @@ textarea.input{min-height:90px;resize:vertical;font-family:ui-monospace,SFMono-R
 .seg-opt+.seg-opt{border-left:1px solid var(--divider)}
 .seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
 .seg-opt:has(input:checked){color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.seg-opt:not(:has(input:checked)):hover{background:rgba(233,233,237,.07)}
+.seg-opt:not(:has(input:checked)):hover{background:var(--hover-wash)}
 .tabs{display:inline-flex;background:var(--surface);border-radius:11px;padding:4px;gap:2px;box-shadow:var(--sh-sm)}
 .tab{border:0;background:none;color:var(--t500);font:500 13.5px/1 var(--font);padding:9px 18px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;transition:color .12s,background .12s}
 .tab:hover{color:var(--t400)}
-.tab.on{background:var(--accent);color:#15172a}
-.tab .cnt{font-size:11px;padding:1px 7px;border-radius:99px;background:rgba(233,233,237,.10);color:var(--t500)}
-.tab.on .cnt{background:rgba(21,23,42,.22);color:#15172a}
+.tab.on{background:var(--accent);color:var(--on-accent)}
+.tab .cnt{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--tab-cnt-bg);color:var(--t500)}
+.tab.on .cnt{background:var(--tab-on-cnt);color:var(--on-accent)}
 .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
 .muted{color:var(--t600)} .soft{color:var(--t400)}
 pre.log{background:var(--deep);border-radius:var(--r-md);box-shadow:var(--sh-sm);padding:13px 15px;
@@ -91,12 +175,12 @@ pre.log{background:var(--deep);border-radius:var(--r-md);box-shadow:var(--sh-sm)
   border-left:3px solid var(--accent);border-radius:var(--r-md);padding:11px 16px;z-index:90;
   font-size:13px;max-width:400px;animation:sl .2s ease-out}
 @keyframes sl{from{transform:translateY(8px);opacity:0}}
-.toast.err{border-left-color:#d55}
-.modal{position:fixed;inset:0;background:rgba(41,43,49,.6);display:grid;place-items:center;z-index:60;padding:24px}
+.toast.err{border-left-color:var(--err)}
+.modal{position:fixed;inset:0;background:var(--mask);display:grid;place-items:center;z-index:60;padding:24px}
 .modal .box{background:var(--surface);border-radius:var(--r-lg);padding:22px 24px;max-width:620px;width:100%;
   box-shadow:var(--sh-md);max-height:88vh;overflow:auto}
 .bar{height:7px;border-radius:4px;background:var(--deep);overflow:hidden}
-.bar>span{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#5d5294,#9184d9)}
+.bar>span{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--a700),var(--chart-accent))}
 .uln{box-shadow:inset 0 -2px 0 var(--accent);padding-bottom:1px}
 .dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
 .spec{display:grid;grid-template-columns:repeat(4,auto);gap:26px;justify-content:start}
@@ -104,12 +188,12 @@ pre.log{background:var(--deep);border-radius:var(--r-md);box-shadow:var(--sh-sm)
 .spec .v{font-size:12.5px;margin-top:2px}
 
 #side{width:236px;flex:none;display:flex;flex-direction:column;gap:18px;padding:18px 12px 20px;
-  background:var(--side);box-shadow:inset -1px 0 0 rgba(233,233,237,.10);
+  background:var(--side);box-shadow:inset -1px 0 0 var(--tab-cnt-bg);
   position:sticky;top:0;height:100vh;overflow:auto}
 .navgrp{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--t600);padding:0 8px 4px}
 .navit{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;cursor:pointer;
   font:inherit;font-size:13px;padding:7px 8px;border-radius:6px;background:transparent;color:var(--t400)}
-.navit:hover{background:rgba(233,233,237,.05)}
+.navit:hover{background:var(--nav-hover)}
 .navit.on{background:var(--a900);color:var(--text)}
 .navit .mark{width:2px;height:14px;border-radius:2px;flex:none;background:transparent}
 .navit.on .mark{background:var(--accent)}
@@ -138,7 +222,7 @@ pre.log{background:var(--deep);border-radius:var(--r-md);box-shadow:var(--sh-sm)
 .v1-state-partial{color:var(--t400);border-style:solid}
 .v1-flag{display:inline-block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:99px;
   background:var(--n900);color:var(--t500);margin-left:8px;vertical-align:1px}
-.v1-flag-partial{color:#e7c266}.v1-flag-error{color:var(--a300)}
+.v1-flag-partial{color:var(--warn)}.v1-flag-error{color:var(--a300)}
 .v1-dual{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .v1-dual>div{background:var(--deep);border-radius:var(--r-md);padding:10px 12px;overflow-wrap:anywhere}
 .v1-dual>div>div:first-child{line-height:1.45}
@@ -170,7 +254,7 @@ function distRows(list,me){ // 品牌提及分布条：me=自己品牌名高亮
   return (list||[]).map(x=>{const mine=x.name===me;
     return `<div class="row" style="gap:8px;padding:4px 0">
       <span style="width:132px;flex:none;font-size:12.5px;${mine?'color:var(--a300)':''};overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.name)}">${esc(x.name)}${mine?' ⭑':''}</span>
-      <div class="bar" style="flex:1;height:6px"><div style="height:100%;width:${Math.max(3,Math.round(x.rate/max*100))}%;background:${mine?'var(--a400)':'#595d6c'};border-radius:4px"></div></div>
+      <div class="bar" style="flex:1;height:6px"><div style="height:100%;width:${Math.max(3,Math.round(x.rate/max*100))}%;background:${mine?'var(--a400)':'var(--chart-muted)'};border-radius:4px"></div></div>
       <span style="width:86px;flex:none;text-align:right;font-size:11.5px;color:var(--t400)">${pct(x.rate)} · ${x.hits} 次</span></div>`}).join('')
     ||'<div class="muted" style="font-size:12px">本期没有实体被提及</div>';
 }
@@ -1387,10 +1471,10 @@ function vOverview(){
     const pts=tr.map((p,i)=>[xs(i),ys(p.health)]);
     const path=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
     return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:170px" preserveAspectRatio="none">
-      ${[0,.33,.66,1].map(f=>`<line x1="0" y1="${(P.t+(H-P.t-P.b)*f).toFixed(0)}" x2="${W}" y2="${(P.t+(H-P.t-P.b)*f).toFixed(0)}" stroke="#3f424d" stroke-width="1" ${f>0&&f<1?'stroke-dasharray="3 4"':''}></line>`).join('')}
-      <path d="${path} L${pts[pts.length-1][0]},${H} L${pts[0][0]},${H} Z" fill="#9184d9" opacity="0.10"></path>
-      <path d="${path}" fill="none" stroke="#9184d9" stroke-width="2.5" stroke-linejoin="round"></path>
-      <circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="4" fill="#9184d9"></circle>
+      ${[0,.33,.66,1].map(f=>`<line x1="0" y1="${(P.t+(H-P.t-P.b)*f).toFixed(0)}" x2="${W}" y2="${(P.t+(H-P.t-P.b)*f).toFixed(0)}" stroke="var(--grid-line)" stroke-width="1" ${f>0&&f<1?'stroke-dasharray="3 4"':''}></line>`).join('')}
+      <path d="${path} L${pts[pts.length-1][0]},${H} L${pts[0][0]},${H} Z" fill="var(--chart-accent)" opacity="0.10"></path>
+      <path d="${path}" fill="none" stroke="var(--chart-accent)" stroke-width="2.5" stroke-linejoin="round"></path>
+      <circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="4" fill="var(--chart-accent)"></circle>
     </svg>
     <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--t600)">
       ${tr.map(p=>`<span>${p.date.slice(5)}</span>`).join('')}</div>`;
@@ -1456,7 +1540,7 @@ function vOverview(){
             <span style="width:44px;text-align:right">${pct(me)}</span></div>
           <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--t600);margin-top:4px">
             <span style="width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(who)}</span>
-            <span class="bar" style="flex:1"><span style="width:${them!=null?((them/mx)*100).toFixed(0):0}%;background:#595d6c"></span></span>
+            <span class="bar" style="flex:1"><span style="width:${them!=null?((them/mx)*100).toFixed(0):0}%;background:var(--chart-muted)"></span></span>
             <span style="width:44px;text-align:right">${them!=null?pct(them):'—'}</span></div>
         </div>`}).join('')}
         <button class="btn btn-ghost" style="align-self:flex-start;margin-top:6px" onclick="go('gaps')">看差距诊断 →</button>
@@ -1509,7 +1593,7 @@ async function vEngines(){
       <div class="card elev" style="padding:18px">
         <div style="font-size:15px;font-weight:500">样本回放 · ${esc(e.label)}</div>
         <div style="font-size:11.5px;color:var(--t600);margin-bottom:8px">${ex?`问题：「${esc(ex.question)}」 · ${esc(ex.date)} · 真实采样原文`:'本期无样本'}</div>
-        ${ex?`<div style="padding:13px;border-radius:var(--r-md);background:var(--deep);font-size:13px;line-height:1.65;color:#cfd3e5">${excerpt}…</div>
+        ${ex?`<div style="padding:13px;border-radius:var(--r-md);background:var(--deep);font-size:13px;line-height:1.65;color:var(--fg-excerpt)">${excerpt}…</div>
         <div class="row" style="margin-top:10px;font-size:11.5px">
           <span class="tag tag-neutral">${ex.mentioned?`已提及 · 位次 ${ex.rank||'—'}`:'未提及'}</span>
           <span class="tag tag-neutral">引用来源 ${ex.n_cites} 个${ex.own_cited?'，含你的域名':'，无一来自你'}</span>
@@ -1528,7 +1612,7 @@ async function vEngines(){
         <div style="font-size:11.5px;color:var(--t600);margin-bottom:8px">每一条都是一次「本该是你」的机会。</div>
         ${(e.top_sources||[]).map(d=>{const mine=d===own||d.endsWith('.'+own);
           return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;box-shadow:inset 0 -1px 0 var(--line)">
-          <span class="dot" style="background:${mine?'var(--a400)':'#595d6c'}"></span>
+          <span class="dot" style="background:${mine?'var(--a400)':'var(--chart-muted)'}"></span>
           <span style="flex:1;font-size:13px">${esc(d)}${mine?' <span class="tag pill-good" style="font-size:10px">你</span>':''}</span></div>`}).join('')
           ||'<div class="muted" style="font-size:12.5px">本期该引擎没有返回引用来源（可能未联网）</div>'}
         <button class="btn btn-ghost" style="align-self:flex-start;margin-top:8px" onclick="go('channels')">到阵地地图看全部 →</button>
@@ -1560,7 +1644,7 @@ function vCompetitors(){
       `<span class="tag tag-outline" style="cursor:pointer;font-size:11px" title="点击到「引擎表现」查看该引擎"
         onclick="ST.engSel=${esc(JSON.stringify(t.platform))};go('engines')">${esc(t.label)} ${pct(t.rate)}</span>`).join(' ')
       ||'<span class="muted" style="font-size:11.5px">—</span>');
-  const meRow=`<tr style="background:linear-gradient(90deg,rgba(145,132,217,.10),transparent)">
+  const meRow=`<tr style="background:linear-gradient(90deg,var(--accent-wash-2),transparent)">
         <td><span style="font-size:14px">${esc(D.brand.name)}</span><div style="font-size:10.5px;color:var(--t600)">你</div></td>
         <td><span class="tag pill-good">${pct(h.subs.mention)}</span></td>
         <td style="font-size:13px;color:var(--t400)">提及率口径</td>
@@ -1962,7 +2046,7 @@ function vChannels(){
         ${items.map(c=>`<div data-chan="${esc(c.name)}" style="padding:14px 16px;border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-sm);margin-bottom:8px;cursor:pointer"
           title="点击查看建设详情" onclick="chanOpen(${esc(JSON.stringify(c.name))})">
           <div class="row">
-            <span class="dot" style="background:${c.covered?'var(--a400)':'#595d6c'}"></span>
+            <span class="dot" style="background:${c.covered?'var(--a400)':'var(--chart-muted)'}"></span>
             <span style="font-size:15px;font-weight:500">${esc(c.name)}</span>
             <span class="tag tag-outline">${esc(c.kind)}</span>
             <span style="font-size:11.5px;color:var(--t600)">${c.national?('引用量 '+c.national.toLocaleString()):''}${c.position?(' · 平均位置 '+c.position):''}${c.platforms?(' · 覆盖 '+c.platforms+' 端'):''}</span>
@@ -2239,7 +2323,7 @@ function vWorkbench(){
         <div class="card elev" style="padding:14px;gap:9px">
           <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--t600)">必须包含的抽取块（实测增益）</div>
           ${(ck?ck.checks.slice(2):[]).map(c=>`<div class="row" style="gap:8px;font-size:12.5px">
-            <span class="dot" style="background:${c.ok?'var(--accent)':'#595d6c'}"></span>
+            <span class="dot" style="background:${c.ok?'var(--accent)':'var(--chart-muted)'}"></span>
             <span style="flex:1">${esc(c.t)}</span><span style="font-size:11px;color:var(--t600)">${esc(c.lift)}</span></div>`).join('')||'<div class="muted" style="font-size:12px">载入草稿后显示</div>'}
         </div>
         <div class="card elev" style="padding:14px;gap:8px">
@@ -2267,7 +2351,7 @@ function vWorkbench(){
             <span style="font-size:34px;font-weight:500;color:var(--accent)">${ck?ck.grade:'—'}</span>
             <span style="font-size:12px;color:var(--t500)">${ck?(ck.wc+' 词 · '+ck.h2+' 个小节'):''}</span></div>
           ${(ck?ck.checks.slice(0,2):[]).map(c=>`<div class="row" style="gap:8px;font-size:12.5px">
-            <span class="dot" style="background:${c.ok?'var(--accent)':'#595d6c'}"></span><span>${esc(c.t)}</span></div>`).join('')}
+            <span class="dot" style="background:${c.ok?'var(--accent)':'var(--chart-muted)'}"></span><span>${esc(c.t)}</span></div>`).join('')}
         </div>
         ${WB.cur&&WB.cur.kind==='draft'&&D.lint&&D.lint.total?`<div class="card" style="padding:12px 14px;box-shadow:0 0 0 1px var(--a700);gap:5px">
           <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)">初稿风险</div>
@@ -2495,7 +2579,7 @@ function vReport(){
     </div>
     <h4 style="font-size:16px;margin:34px 0 10px">本期摘要（自动生成）</h4>
     <div class="card elev" style="padding:20px">
-      <div style="font-size:15px;line-height:1.7;color:#cfd3e5;max-width:760px;white-space:pre-line">${esc(summary)}</div>
+      <div style="font-size:15px;line-height:1.7;color:var(--fg-excerpt);max-width:760px;white-space:pre-line">${esc(summary)}</div>
     </div>
     <h4 style="font-size:16px;margin:34px 0 10px">人工采样表（无 API 的引擎）</h4>
     <p class="muted" style="font-size:12.5px">豆包 App、元宝、百度 AI、ChatGPT 网页版、Google AI Overview 没有公开联网 API。导出采样表，逐题把完整答案原文粘进 <code>\`\`\`answer</code> 块，再导入。</p>
@@ -2589,7 +2673,7 @@ async function vPublishing(){
       return `<h4 style="font-size:16px;margin:20px 0 6px">${label}<span style="font-size:11.5px;color:var(--t600);font-weight:400"> · ${hint}</span></h4>
       <div class="card elev" style="padding:6px 18px">
         ${list.map(({x,i})=>`<div class="row" style="padding:11px 0;box-shadow:inset 0 -1px 0 var(--line)">
-          <span class="dot" style="background:${x.missing.length?'#595d6c':'var(--a400)'}"></span>
+          <span class="dot" style="background:${x.missing.length?'var(--chart-muted)':'var(--a400)'}"></span>
           <span style="flex:1;font-size:13.5px">${esc(x.name)}
             <div class="muted" style="font-size:11.5px;margin-top:1px">${esc(x.note)}</div></span>
           <span style="font-size:11.5px;color:${x.missing.length?'var(--t600)':'var(--a300)'}">${x.missing.length?('缺 '+x.missing.map(esc).join('、')):'已就绪'}</span>
@@ -2626,6 +2710,20 @@ async function vSettings(){
   return `<div style="padding:32px 44px 72px;max-width:1180px">
     ${head('设置','所有配置在一处，按「改了会影响什么」分组','采样与运行是设置而不是日常导航——日常你只需要看四段主线。')}
 
+    <h4 style="font-size:16px;margin:28px 0 10px">外观</h4>
+    <div class="card elev" style="padding:16px 18px;gap:10px;max-width:640px">
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <div style="font-size:14px">界面主题</div>
+          <div class="muted" style="font-size:11.5px">跟随系统偏好；手动选择后会被记住，下次打开自动应用。</div>
+        </div>
+        <div class="seg" id="themeSeg">
+          <label class="seg-opt" data-theme-opt="dark"><input type="radio" name="theme" value="dark" ${getTheme()==='dark'?'checked':''} onchange="setTheme('dark')">暗色</label>
+          <label class="seg-opt" data-theme-opt="light"><input type="radio" name="theme" value="light" ${getTheme()==='light'?'checked':''} onchange="setTheme('light')">亮色</label>
+        </div>
+      </div>
+    </div>
+
     <h4 style="font-size:16px;margin:28px 0 10px">品牌与项目</h4>
     <div class="tbl"><table class="table"><thead><tr><th>品牌</th><th style="width:210px">域名</th><th style="width:110px">站点体检均分</th><th style="width:90px">任务</th><th style="width:80px"></th></tr></thead><tbody>
       ${(PROJECTS||[]).map(p=>`<tr>
@@ -2651,7 +2749,7 @@ async function vSettings(){
           const skip=apiK.filter(k=>!inMkt(k));
           const done=need.filter(k=>k.ok===true).length;
           const row=k=>`<div class="row" style="padding:5px 0;box-shadow:inset 0 -1px 0 var(--line)">
-            <span class="dot" style="background:${k.ok===true?'var(--a400)':'#3f424d'}"></span>
+            <span class="dot" style="background:${k.ok===true?'var(--a400)':'var(--grid-line)'}"></span>
             <span style="flex:1;font-size:13px" title="${esc(k.note||'')}">${esc(k.label)}
               <span class="muted" style="font-size:11px;margin-left:6px">${mktLabel(k.market)}</span>
               ${k.search?'<span class="tag tag-outline" style="font-size:10px;margin-left:4px" title="原生联网并返回引用，采样证据质量最高">优先 · 联网</span>':'<span class="muted" style="font-size:10.5px;margin-left:4px" title="API 不联网，测的是模型参数化知识里的品牌认知——同样是有效指标">可选 · 不联网</span>'}</span>
@@ -2667,14 +2765,14 @@ async function vSettings(){
 
           ${skip.length?`<div style="font-size:11px;letter-spacing:.08em;color:var(--t600);margin-top:12px" title="当前项目市场是 ${mktLabel(M)}，这些引擎属于另一个市场">可不配 · 当前项目用不到</div>
           ${skip.map(k=>`<div class="row" style="padding:4px 0;box-shadow:inset 0 -1px 0 var(--line);opacity:.55">
-            <span class="dot" style="background:${k.ok===true?'var(--a400)':'#3f424d'}"></span>
+            <span class="dot" style="background:${k.ok===true?'var(--a400)':'var(--grid-line)'}"></span>
             <span style="flex:1;font-size:12.5px">${esc(k.label)}<span class="muted" style="font-size:11px;margin-left:6px">${mktLabel(k.market)}</span></span>
             <span style="font-size:11px;color:var(--t600)">不配不影响当前项目</span>
             <button class="btn btn-ghost" style="font-size:11.5px;padding:2px 8px" onclick="editKey(${k.i})">仍要配置</button></div>`).join('')}`:''}
 
           <div style="font-size:11px;letter-spacing:.08em;color:var(--t600);margin-top:12px">无需配置 · 没有公开 API，走人工周检表</div>
           ${man.filter(k=>M==='both'||k.market===M).map(k=>`<div class="row" style="padding:4px 0;box-shadow:inset 0 -1px 0 var(--line)">
-            <span class="dot" style="background:#3f424d"></span>
+            <span class="dot" style="background:var(--grid-line)"></span>
             <span style="flex:1;font-size:12.5px">${esc(k.label)}<span class="muted" style="font-size:11px;margin-left:6px">${mktLabel(k.market)}</span></span>
             <span style="font-size:11px;color:var(--t600)">人工采样 · 无 Key</span></div>`).join('')}
           <div class="row" style="margin-top:6px">
@@ -2835,7 +2933,7 @@ async function vOnboard(){
   const okCn=KEYS.filter(k=>k.ok===true&&k.market==='cn').length;
   const okGl=KEYS.filter(k=>k.ok===true&&k.market==='global').length;
   const noKey=!(okCn+okGl);
-  const bars=[1,2,3].map(i=>`<span style="flex:1;height:3px;border-radius:2px;background:${s>=i?'var(--accent)':'#3f424d'}"></span>`).join('');
+  const bars=[1,2,3].map(i=>`<span style="flex:1;height:3px;border-radius:2px;background:${s>=i?'var(--accent)':'var(--grid-line)'}"></span>`).join('');
   let body='';
   if(s===1){
     body=`<div style="display:flex;flex-direction:column;gap:14px">
@@ -3105,7 +3203,7 @@ function vSamples(){
   const rows=SMP.rows||[];
   const review=rows.filter(r=>r.needs_review).length,edited=rows.filter(r=>r.manual_override).length;
   const sel=(id,val,opts,label)=>`<label class="small" style="color:var(--t500)">${label}
-    <select onchange="SMPF.${id}=this.value;loadSamples()" style="background:var(--deep);color:var(--text);border:1px solid #3f424d;border-radius:6px;padding:4px 8px;font:inherit;font-size:12.5px;margin-left:4px">
+    <select onchange="SMPF.${id}=this.value;loadSamples()" style="background:var(--deep);color:var(--text);border:1px solid var(--grid-line);border-radius:6px;padding:4px 8px;font:inherit;font-size:12.5px;margin-left:4px">
       ${opts.map(o=>`<option value="${esc(o[0])}" ${val===o[0]?'selected':''}>${esc(o[1])}</option>`).join('')}</select></label>`;
   return `<div style="padding:32px 44px 72px;max-width:1360px">
     ${head('现状 · 样本库','每条 AI 答案的元数据都在这里，可人工复核纠正',
@@ -3123,7 +3221,7 @@ function vSamples(){
       <th>问题</th><th style="width:74px">提及</th><th style="width:56px">位次</th>
       <th style="width:150px">竞品</th><th style="width:64px">引用</th><th style="width:96px">标记</th><th style="width:60px"></th>
     </tr></thead><tbody>
-      ${rows.map(r=>`<tr ${r.needs_review?'style="background:rgba(145,132,217,.06)"':''}>
+      ${rows.map(r=>`<tr ${r.needs_review?'style="background:var(--accent-wash-2)"':''}>
         <td style="font-size:12px;color:var(--t500)">${esc(r.date)}</td>
         <td style="font-size:12.5px">${esc(r.platform_name||r.platform)}</td>
         <td style="font-size:11px;color:var(--t600)" title="${esc((r.evidence_level||'')+(r.session_label?' · '+r.session_label:''))}">${({api:'API',manual:'手工',extension:'插件'})[r.sample_mode]||esc(r.sample_mode||'')}${r.session_mode&&r.session_mode!=='incognito'?`<div style="font-size:9.5px;color:${r.session_mode==='personal'?'var(--accent)':'var(--t700)'}">${r.session_mode==='personal'?'个人号':'专用号'}</div>`:''}</td>
@@ -3169,7 +3267,7 @@ async function sampleModal(key){
     <div style="font-size:12px;color:var(--t600);margin:14px 0 4px">人工复核（改完立刻重算当日指标）</div>
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <label class="small">品牌被提及
-        <select id="sm-men" style="background:var(--deep);color:var(--text);border:1px solid #3f424d;border-radius:6px;padding:4px 8px;font:inherit;margin-left:4px">
+        <select id="sm-men" style="background:var(--deep);color:var(--text);border:1px solid var(--grid-line);border-radius:6px;padding:4px 8px;font:inherit;margin-left:4px">
           <option value="1" ${a.brand_mentioned?'selected':''}>是</option>
           <option value="0" ${a.brand_mentioned?'':'selected'}>否</option></select></label>
       <label class="small">位次 <input id="sm-rank" class="input" style="width:64px;display:inline-block;padding:4px 8px" value="${a.brand_rank||0}"></label>
