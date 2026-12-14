@@ -41,6 +41,17 @@ class AnnotationRepository(Protocol):
 
 
 @runtime_checkable
+class AnalysisRepository(Protocol):
+    """V1.3 阶段 2：Analysis 结构化结果存取（方案 7.5 / 15.1 按真实缺口补方法）。
+
+    按日期 JSONL 追加，历史 Analysis 不可覆盖；读取兼容 V1.2 内嵌分析，不回写原始样本。
+    """
+    def append(self, slug: str, date: str, rows: list[dict]) -> None: ...
+    def read(self, slug: str, date: str) -> list[dict]: ...
+    def read_all(self, slug: str) -> list[dict]: ...
+
+
+@runtime_checkable
 class ScoreRepository(Protocol):
     def save(self, slug: str, score: dict) -> None: ...
     def get(self, slug: str, score_id: str) -> dict | None: ...

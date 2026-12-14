@@ -14,6 +14,7 @@ from core.exceptions import ProjectNotFoundError
 from core.paths import PathResolver, resolver
 
 from repositories.protocols import (
+    AnalysisRepository,
     AnnotationRepository,
     EvidenceRepository,
     ProjectRepository,
@@ -93,6 +94,33 @@ class LocalEvidenceRepository:
         return storage.read_jsonl(self._resolver.project_file(slug, f"evidence/{date}.jsonl"))
 
 
+class LocalAnalysisRepository:
+    """V1.3 阶段 2：Analysis 结果落盘到 work/<slug>/analyses/<date>.jsonl。
+
+    追加式写入，分析版本升级/重复执行只新增记录，不覆盖历史；与样本/证据布局一致。
+    本仓储只存 V1.3 结构化 Analysis，不解析 V1.2 样本里内嵌的 analysis 字段
+    （那部分由读取兼容层/AnalysisService 处理，读取过程不回写原始样本）。
+    """
+
+    def __init__(self, root: Path | None = None):
+        self._resolver = _make_resolver(root)
+
+    def append(self, slug: str, date: str, rows: list[dict]) -> None:
+        storage.append_jsonl(self._resolver.project_file(slug, f"analyses/{date}.jsonl"), rows)
+
+    def read(self, slug: str, date: str) -> list[dict]:
+        return storage.read_jsonl(self._resolver.project_file(slug, f"analyses/{date}.jsonl"))
+
+    def read_all(self, slug: str) -> list[dict]:
+        d = self._resolver.project_dir(slug) / "analyses"
+        if not d.exists():
+            return []
+        rows: list[dict] = []
+        for f in sorted(d.glob("*.jsonl")):
+            rows.extend(storage.read_jsonl(f))
+        return rows
+
+
 class LocalAnnotationRepository:
     def __init__(self, root: Path | None = None):
         self._resolver = _make_resolver(root)
@@ -127,5 +155,6 @@ class LocalScoreRepository:
 assert isinstance(LocalProjectRepository(), ProjectRepository)
 assert isinstance(LocalSampleRepository(), SampleRepository)
 assert isinstance(LocalEvidenceRepository(), EvidenceRepository)
+assert isinstance(LocalAnalysisRepository(), AnalysisRepository)
 assert isinstance(LocalAnnotationRepository(), AnnotationRepository)
 assert isinstance(LocalScoreRepository(), ScoreRepository)

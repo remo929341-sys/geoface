@@ -1,6 +1,7 @@
 """Repository 层：端口（protocols）与本地实现（local_json）。"""
 
 from .protocols import (
+    AnalysisRepository,
     AnnotationRepository,
     EvidenceRepository,
     LLMProvider,
@@ -10,6 +11,7 @@ from .protocols import (
     ScoreRepository,
 )
 from .local_json import (
+    LocalAnalysisRepository,
     LocalAnnotationRepository,
     LocalEvidenceRepository,
     LocalProjectRepository,
@@ -19,7 +21,8 @@ from .local_json import (
 
 __all__ = [
     "ProjectRepository", "SampleRepository", "EvidenceRepository",
-    "AnnotationRepository", "ScoreRepository", "LockProvider", "LLMProvider",
+    "AnalysisRepository", "AnnotationRepository", "ScoreRepository",
+    "LockProvider", "LLMProvider",
     "LocalProjectRepository", "LocalSampleRepository", "LocalEvidenceRepository",
-    "LocalAnnotationRepository", "LocalScoreRepository",
+    "LocalAnalysisRepository", "LocalAnnotationRepository", "LocalScoreRepository",
 ]
