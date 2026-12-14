@@ -234,9 +234,22 @@ def reap_orphans() -> int:
                 os.kill(pid, 0)
                 alive = True
             except ProcessLookupError:
+                # 进程不存在（POSIX ESRCH），允许回收
                 alive = False
             except PermissionError:
+                # 无权检查，保守视为进程仍存在，不回收
                 alive = True
+            except OSError as exc:
+                # Windows 平台差异：os.kill(pid, 0) 对无效 PID 抛 WinError 87，
+                # 而非 POSIX 的 ProcessLookupError。仅此情形视作进程不存在、允许回收；
+                # 其他 OSError 不得直接认定进程不存在，记录异常并保守处理（视为存活，不回收），
+                # 避免把权限/资源等系统错误误判为孤儿进程造成误清理。
+                if getattr(exc, "winerror", None) == 87:
+                    alive = False
+                else:
+                    alive = True
+                    G.info(f"[reap] 检查任务进程存活时遇到未识别的 OSError，"
+                           f"保守跳过回收：pid={pid} error={exc!r}")
         if alive:
             continue
         job["status"] = "interrupted"
