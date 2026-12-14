@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GeoLook Schema Manifest",
+  "description": "V1.3 Schema 清单：记录各实体 schema 文件、版本与兼容范围。历史记录本身无 schema_version 字段，版本识别由 MigrationService 依据字段结构、文件位置与格式特征完成，读取过程不回写历史数据（方案 6.3 / 6.4）。",
+  "manifest_version": "1.0",
+  "schema_set_version": "1.3",
+  "versioning": {
+    "policy": "code_registry_and_migration_log",
+    "note": "真实 Schema 中无统一 schema_version 字段；版本以本清单与迁移日志为准，不假定历史记录已有版本标识。",
+    "legacy_identification": ["字段结构", "文件位置", "格式特征"],
+    "read_does_not_mutate": true
+  },
+  "compatibility": {
+    "baseline": "V1.2",
+    "target": "V1.3",
+    "rule": "不删除 V1.2 字段、不改变字段语义、不改变项目级评分粒度、不拆分 Experiment 内嵌结果。新增字段均为可选，历史数据不强制补写。",
+    "unknown_enum": "保留原值，映射为 unknown_legacy 并在展示层显示待兼容状态，不静默转换为成功"
+  },
+  "validation": {
+    "draft": "http://json-schema.org/draft-07/schema#",
+    "strategy": "手写等价校验，不引入 jsonschema 依赖（与 llm/validators 现有取舍一致）",
+    "on_write": "先做 JSON 可解析性与本清单所列 schema 的字段校验，再原子替换（方案 13.4）",
+    "on_read": "识别结构后经 Adapter 统一为内部对象，不修改原始文件"
+  },
+  "schemas": {
+    "annotation": {
+      "file": "annotation.schema.json",
+      "$id": "https://geolook.local/schemas/annotation.schema.json",
+      "status": "existing",
+      "entity": "Annotation",
+      "primary_key": "annotation_id",
+      "relations": ["analysis_id", "sample_key"]
+    },
+    "evidence": {
+      "file": "evidence.schema.json",
+      "$id": "https://geolook.local/schemas/evidence.schema.json",
+      "status": "existing",
+      "entity": "Evidence",
+      "primary_key": "evidence_id",
+      "relations": ["sample_id"],
+      "preserve": ["sample_id", "evidence_grade"]
+    },
+    "experiment": {
+      "file": "experiment.schema.json",
+      "$id": "https://geolook.local/schemas/experiment.schema.json",
+      "status": "existing",
+      "entity": "Experiment",
+      "primary_key": "experiment_id",
+      "embedded_result": true
+    },
+    "llm_output": {
+      "file": "llm_output.schema.json",
+      "$id": "https://geolook.local/schemas/llm_output.schema.json",
+      "status": "existing",
+      "entity": "LLMOutput",
+      "note": "LLM 输出结构校验，与 analyzers 结果对齐"
+    },
+    "score": {
+      "file": "score.schema.json",
+      "$id": "https://geolook.local/schemas/score.schema.json",
+      "status": "existing",
+      "entity": "Score",
+      "primary_key": "score_id",
+      "relations": ["project_id"],
+      "granularity": "project",
+      "preserve": ["bgs", "grs", "gas", "overall", "score_version", "weight_version", "analyzer_version", "sample_set_version", "dimensions", "components", "sub_scores"]
+    },
+    "analysis": {
+      "file": "analysis.schema.json",
+      "$id": "https://geolook.local/schemas/analysis.schema.json",
+      "status": "new_in_v1_3",
+      "entity": "Analysis",
+      "primary_key": "analysis_id",
+      "relations": ["sample_id"],
+      "status_enum": ["pending", "processing", "completed", "partial", "failed"]
+    }
+  },
+  "not_modeled_as_schema": {
+    "project": "无 project.schema.json；版本识别用字段结构 + 文件位置 + manifest 记录（方案 6.3）",
+    "sample": "无 sample.schema.json；同上"
+  }
+}
