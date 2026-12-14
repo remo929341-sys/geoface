@@ -19,6 +19,7 @@ from evaluation import metrics as M
 from experiments import did as DID
 from experiments import groups as G
 from experiments.design import assumptions, validate_experiment
+from repositories import ExperimentRepository, LocalExperimentRepository
 
 METHOD_VERSION = "1.0"
 
@@ -46,6 +47,11 @@ def summarize_metric(values: list[float | int | None]) -> dict:
 
 
 class EvaluationService:
+    def __init__(self, experiment_repo: ExperimentRepository | None = None,
+                 *, root=None):
+        """experiment_repo 缺省用本地 JSON 仓储；root 供测试隔离目录。"""
+        self.experiments = experiment_repo or LocalExperimentRepository(root)
+
     def evaluate(self, experiment: dict, cell_values: dict, *,
                  metric_names: list[str] | None = None,
                  level: float = 0.95) -> dict:
@@ -106,6 +112,48 @@ class EvaluationService:
             "limitations": limitations,
             "causal_disclaimer": "DID 为观察性估计；不能仅凭优化前后差异宣称因果效果（第 12.7 节）。",
         }
+
+    # -- V1.3 阶段 4：实验数据读取 / 查询 / 结果持久化（方案 10.5 / 15.1）--
+    # 结果继续内嵌 Experiment.result（10.5），不新建 ExperimentService 或独立结果仓储（15.3）。
+    def load_experiment(self, project_id: str, experiment_id: str) -> dict:
+        """读取并校验单个 Experiment；不存在或定义非法均抛 EvaluationServiceError。"""
+        exp = self.experiments.get(project_id, experiment_id)
+        if exp is None:
+            raise EvaluationServiceError(
+                f"实验不存在：{project_id}/{experiment_id}")
+        ok, errors = validate_experiment(exp)
+        if not ok:
+            raise EvaluationServiceError(
+                f"实验定义非法：{experiment_id}：" + "; ".join(errors))
+        return exp
+
+    def list_experiments(self, project_id: str) -> list[dict]:
+        """查询项目的全部实验（按仓储顺序），不读取或修改实验内容。"""
+        return self.experiments.list(project_id)
+
+    def evaluate_and_save(self, project_id: str, experiment_id: str,
+                          cell_values: dict, *,
+                          metric_names: list[str] | None = None,
+                          level: float = 0.95) -> dict:
+        """按 id 读取 Experiment → 评估 → 结果内嵌写回（方案阶段 4 完整链路）。
+
+        完整走"实验数据读取 → DID/置信区间 → 内嵌持久化"：先 load_experiment，
+        再复用现有 evaluate()（计算链完全不变），最后在实验主体追加计算状态与
+        内嵌 result。不新建结果表、不覆盖原始定义字段、不虚构 p-value。
+        返回写回后的完整 Experiment dict（含内嵌 result）。
+        """
+        experiment = self.load_experiment(project_id, experiment_id)
+        result = self.evaluate(experiment, cell_values,
+                               metric_names=metric_names, level=level)
+        saved = dict(experiment)  # 不改动传入对象，保留全部原始定义字段
+        saved["status"] = "analyzed"
+        saved["analyzed_at"] = result["analyzed_at"]
+        saved["result"] = result  # 内嵌结构，不拆分、不新建结果存储
+        try:
+            self.experiments.save(experiment["project_id"], saved)
+        except Exception as exc:  # noqa: BLE001 - 存储失败统一转为服务异常
+            raise EvaluationServiceError(f"实验结果落盘失败：{exc}") from exc
+        return saved
 
     @staticmethod
     def _limitations(unstable: list[str], cell_values: dict, names: list[str]) -> list[str]:

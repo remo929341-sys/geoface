@@ -4,6 +4,7 @@ from .protocols import (
     AnalysisRepository,
     AnnotationRepository,
     EvidenceRepository,
+    ExperimentRepository,
     LLMProvider,
     LockProvider,
     ProjectRepository,
@@ -14,6 +15,7 @@ from .local_json import (
     LocalAnalysisRepository,
     LocalAnnotationRepository,
     LocalEvidenceRepository,
+    LocalExperimentRepository,
     LocalProjectRepository,
     LocalSampleRepository,
     LocalScoreRepository,
@@ -22,7 +24,8 @@ from .local_json import (
 __all__ = [
     "ProjectRepository", "SampleRepository", "EvidenceRepository",
     "AnalysisRepository", "AnnotationRepository", "ScoreRepository",
-    "LockProvider", "LLMProvider",
+    "ExperimentRepository", "LockProvider", "LLMProvider",
     "LocalProjectRepository", "LocalSampleRepository", "LocalEvidenceRepository",
     "LocalAnalysisRepository", "LocalAnnotationRepository", "LocalScoreRepository",
+    "LocalExperimentRepository",
 ]

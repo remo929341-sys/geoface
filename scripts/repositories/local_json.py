@@ -17,6 +17,7 @@ from repositories.protocols import (
     AnalysisRepository,
     AnnotationRepository,
     EvidenceRepository,
+    ExperimentRepository,
     ProjectRepository,
     SampleRepository,
     ScoreRepository,
@@ -151,6 +152,32 @@ class LocalScoreRepository:
         return [storage.read_json(f) for f in sorted(d.glob("*.json"))]
 
 
+class LocalExperimentRepository:
+    """Experiment 本地仓储：work/<slug>/experiments/<experiment_id>.json。
+
+    结果内嵌在实验主体 result 字段（10.5），不拆 ExperimentResultRepository（15.3）。
+    save 按 experiment_id 定点写，不改动其它实验文件；历史实验不被删除。
+    """
+
+    def __init__(self, root: Path | None = None):
+        self._resolver = _make_resolver(root)
+
+    def save(self, slug: str, experiment: dict) -> None:
+        eid = experiment.get("experiment_id") or "latest"
+        storage.write_json(
+            self._resolver.project_file(slug, f"experiments/{eid}.json"), experiment)
+
+    def get(self, slug: str, experiment_id: str) -> dict | None:
+        return storage.read_json(
+            self._resolver.project_file(slug, f"experiments/{experiment_id}.json"))
+
+    def list(self, slug: str) -> list[dict]:
+        d = self._resolver.project_dir(slug) / "experiments"
+        if not d.exists():
+            return []
+        return [storage.read_json(f) for f in sorted(d.glob("*.json"))]
+
+
 # 接口一致性自检（运行时断言实现满足 Protocol）
 assert isinstance(LocalProjectRepository(), ProjectRepository)
 assert isinstance(LocalSampleRepository(), SampleRepository)
@@ -158,3 +185,4 @@ assert isinstance(LocalEvidenceRepository(), EvidenceRepository)
 assert isinstance(LocalAnalysisRepository(), AnalysisRepository)
 assert isinstance(LocalAnnotationRepository(), AnnotationRepository)
 assert isinstance(LocalScoreRepository(), ScoreRepository)
+assert isinstance(LocalExperimentRepository(), ExperimentRepository)

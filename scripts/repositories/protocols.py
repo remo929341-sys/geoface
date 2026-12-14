@@ -59,6 +59,18 @@ class ScoreRepository(Protocol):
 
 
 @runtime_checkable
+class ExperimentRepository(Protocol):
+    """V1.3 阶段 4：Experiment 存取（方案 10.5 / 15.1 按真实缺口补方法）。
+
+    实验结果继续内嵌在 Experiment 的 result 字段，不拆独立结果表（15.3）。
+    按 experiment_id 存取，历史实验不被覆盖。
+    """
+    def save(self, slug: str, experiment: dict) -> None: ...
+    def get(self, slug: str, experiment_id: str) -> dict | None: ...
+    def list(self, slug: str) -> list[dict]: ...
+
+
+@runtime_checkable
 class LockProvider(Protocol):
     """锁端口（与 core.locking 的实现对齐，接口在此声明供上层依赖）。"""
 
