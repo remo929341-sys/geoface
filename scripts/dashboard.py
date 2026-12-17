@@ -262,16 +262,20 @@ def auth_ok(token: str | None, cookie_header: str | None,
 
 
 _LOGIN_HTML = """<!doctype html><meta charset="utf-8"><title>Geo分析</title>
-<body style="background:#131622;color:#e8eaf2;font-family:system-ui;display:flex;
+<!-- 登录页独立单页；令牌对齐 scripts/ui.html 的 iOS 设计系统（暗色 Apple Blue），
+     仅内联色值走 var()，无主题切换机制，避免引入死代码。 -->
+<style>:root{--bg:#000000;--surface:#1c1c1e;--text:#ffffff;
+--accent:#0a84ff;--on-accent:#ffffff;--line:#3a3a3c;--r-md:10px;--fs-body:15px}</style>
+<body style="background:var(--bg);color:var(--text);font-family:system-ui;display:flex;
 align-items:center;justify-content:center;height:100vh;margin:0">
 <form style="text-align:center" onsubmit="location='/?token='+encodeURIComponent(
 document.getElementById('t').value);return false">
-<div style="font-size:20px;margin-bottom:14px">Geo<span style="color:#9184d9">Look</span></div>
+<div style="font-size:20px;margin-bottom:14px">Geo<span style="color:var(--accent)">Look</span></div>
 <input id="t" type="password" placeholder="访问令牌 / Access token" autofocus
-style="background:#1b1e2e;border:1px solid #3a3f55;border-radius:8px;color:#e8eaf2;
-padding:10px 14px;font-size:14px;width:240px">
-<button style="background:#9184d9;border:0;border-radius:8px;color:#101223;
-padding:10px 18px;font-size:14px;margin-left:8px;cursor:pointer">进入</button>
+style="background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);color:var(--text);
+padding:10px 14px;font-size:var(--fs-body);width:240px">
+<button style="background:var(--accent);border:0;border-radius:var(--r-md);color:var(--on-accent);
+padding:10px 18px;font-size:var(--fs-body);margin-left:8px;cursor:pointer">进入</button>
 </form></body>"""
 
 

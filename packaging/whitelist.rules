@@ -1,0 +1,58 @@
+# GeoLook 发布构建白名单规则（V1.2.2 方案 12.3 / 阶段7清单）
+# 语法：
+#   include <相对路径前缀>   允许纳入 staging（目录递归 / 文件精确到路径）
+#   exclude <相对路径前缀>   明确排除（优先于 include）
+#   deny-name <子串>         任何路径片段命中即排除（精确路径优先）
+# 规则按行读取；exclude / deny-name 永远覆盖 include。
+# 名称消歧（方案 307 行）：禁止的是用户数据产出目录 work/<slug>/reports、
+# deliverables，不是 scripts/report.py、scripts/deliver.py、scripts/deliverables.py
+# 业务代码模块。故此处按【精确路径前缀】include scripts/，不按 reports/deliverables 名称过滤。
+
+# ---- 运行所需代码（含 report.py / deliver.py / deliverables.py 业务模块）----
+include scripts/
+include desktop/
+
+# ---- 只读资源 / Schema / 许可 ----
+include schemas/
+include references/
+include docs/
+include README.md
+include LICENSE
+include requirements.txt
+
+# docs 仅纳入文本说明；演示媒体/截图可能含真实品牌与个人数据，不进发布包
+exclude docs/screenshots/
+exclude docs/screenshots-en/
+exclude docs/screenshots-ja/
+exclude docs/*.mp4
+exclude docs/*.gif
+exclude docs/*.png
+
+# ---- 明确排除：用户数据 / 凭证 / 历史 / 测试 / 临时产物 ----
+exclude work/
+exclude .env
+exclude .jobs/
+exclude logs/
+exclude tests/
+exclude .git/
+exclude .venv/
+exclude venv/
+exclude build/
+exclude dist/
+exclude __pycache__/
+exclude evidence/
+exclude packaging/
+exclude *.pyc
+exclude *.bak
+exclude *.bak-before-rebrand
+exclude *.bak-before-tencent
+exclude .desktop_single.lock
+exclude .desktop_single.pid
+
+# ---- 名称级兜底：命中路径片段即排除（不误伤 scripts 下业务模块名）----
+deny-name work
+deny-name .env
+deny-name .jobs
+deny-name .git
+deny-name .venv
+deny-name __pycache__

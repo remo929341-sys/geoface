@@ -504,10 +504,12 @@ def market_avg_cards(metrics) -> list[tuple[str, str]]:
 
 
 CSS = """
-:root{--bg:#fdfcfa;--fg:#1f2328;--mut:#6b7280;--line:#e5e1d8;--acc:#1f4e79;--warn:#b4451f;--card:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e6e6;--mut:#9aa0a6;--line:#2c3037;--acc:#7fb3e0;--warn:#e08b5f;--card:#1b1e23}}
-:root[data-theme=dark]{--bg:#14161a;--fg:#e6e6e6;--mut:#9aa0a6;--line:#2c3037;--acc:#7fb3e0;--warn:#e08b5f;--card:#1b1e23}
-:root[data-theme=light]{--bg:#fdfcfa;--fg:#1f2328;--mut:#6b7280;--line:#e5e1d8;--acc:#1f4e79;--warn:#b4451f;--card:#fff}
+/* 报告独立样式：色值与 scripts/ui.html 的 iOS 设计系统同源（Apple 语义色）。
+   --positive 仅用于标记已达标/正向状态，--warn 标记缺失/负向状态。 */
+:root{--bg:#fdfcfa;--fg:#1f2328;--mut:#6b7280;--line:#e5e1d8;--acc:#1f4e79;--warn:#b4451f;--positive:#248a3d;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e6e6;--mut:#9aa0a6;--line:#2c3037;--acc:#7fb3e0;--warn:#e08b5f;--positive:#30d158;--card:#1b1e23}}
+:root[data-theme=dark]{--bg:#14161a;--fg:#e6e6e6;--mut:#9aa0a6;--line:#2c3037;--acc:#7fb3e0;--warn:#e08b5f;--positive:#30d158;--card:#1b1e23}
+:root[data-theme=light]{--bg:#fdfcfa;--fg:#1f2328;--mut:#6b7280;--line:#e5e1d8;--acc:#1f4e79;--warn:#b4451f;--positive:#248a3d;--card:#fff}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.75 -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
 .wrap{max-width:920px;margin:0 auto;padding:40px 24px 96px}
@@ -528,6 +530,9 @@ ul{padding-left:22px}
 .card .k{font-size:12px;color:var(--mut)}
 .card .v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.3}
 .p0{color:var(--warn);font-weight:700}
+/* 达标/缺失状态着色：仅作用于明确的正向/负向标记，不改任何数据口径。 */
+.pos{color:var(--positive);font-weight:600}
+.neg{color:var(--warn);font-weight:600}
 hr{border:0;border-top:1px solid var(--line);margin:36px 0}
 """
 
@@ -578,6 +583,15 @@ def md_to_html(md: str) -> str:
         i += 1
     body = "\n".join(out)
     body = body.replace("P0 ", '<span class="p0">P0</span> ')
+    # 达标态着色（iOS 绿 --positive）：只在 HTML 渲染层做结构化锚定替换，
+    # 保持 Markdown 源文件纯净（report.md/latest.md 不含任何标记）。
+    # 仅匹配完整单元格/完整强调文本，避免误伤正文里的同名字样。
+    def _pos_cell(m):
+        return m.group(1) + '<span class="pos">' + m.group(2) + '</span>' + m.group(3)
+    # sitemap / llms.txt 的"有"、WAF"实测放行"、SCORED 状态：
+    body = re.sub(r'(<td\b[^>]*>)(有（\d+ 条 URL）|有|实测放行 \d+ 个 AI 爬虫 UA)(</td>)',
+                  _pos_cell, body)
+    body = re.sub(r'(<strong>)(SCORED)(</strong>)', _pos_cell, body)
     return body
 
 

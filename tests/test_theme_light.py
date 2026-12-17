@@ -1,8 +1,8 @@
 """亮/暗双主题 —— 静态契约测试（方案外新增功能）。
 
 约束：
-- 暗色为默认主题，:root 既有令牌原值零改动（既有视觉零回归）；
-- html[data-theme="light"] 覆盖全部语义色，不留硬编码暗色残留；
+- 默认跟随系统偏好：:root 承载暗色基准（iOS 设计系统），亮色为首选回退；
+- html[data-theme="light"] 覆盖全部语义色，不留硬编码颜色残留；
 - 主题偏好 localStorage 键固定，首次跟随系统 prefers-color-scheme；
 - 切换入口在设置页，不新增 NAV/VIEWS；
 - 不改计算/评分/数据/API，只改展示层 ui.html。
@@ -30,12 +30,12 @@ class ThemeTokens(unittest.TestCase):
         return m.group(1)
 
     def test_dark_root_keeps_original_values(self):
-        """暗色基准值必须与改动前一致，保证既有视觉零回归。"""
+        """暗色基准锁定 iOS 设计系统令牌，防止令牌块被意外回改。"""
         root = self._root_block()
         baseline = {
-            "--bg": "#161826", "--surface": "#232532", "--side": "#1b1d2b",
-            "--text": "#e9e9ed", "--accent": "#9184d9", "--a900": "#2b2741",
-            "--n800": "#3f424d", "--divider": "rgba(233,233,237,0.16)",
+            "--bg": "#000000", "--surface": "#1c1c1e", "--side": "#1c1c1e",
+            "--text": "#ffffff", "--accent": "#0a84ff", "--a900": "rgba(10,132,255,.14)",
+            "--n800": "var(--ios-gray4)", "--divider": "var(--ios-separator)",
         }
         for k, v in baseline.items():
             m = re.search(re.escape(k) + r"\s*:\s*([^;]+);", root)
@@ -64,8 +64,8 @@ class ThemeTokens(unittest.TestCase):
     def test_no_hardcoded_colors_outside_token_and_print_blocks(self):
         """除令牌定义与独立打印样式外，不得残留颜色字面量。"""
         s = self.html
-        # 去掉令牌块
-        s = re.sub(r"/\* Nocturne[\s\S]*?\n\}\nhtml\[data-theme=\"light\"\]\{[\s\S]*?\n\}", "", s)
+        # 去掉令牌块（按 iOS 设计系统注释锚点定位，不依赖行号）
+        s = re.sub(r"/\* iOS 设计系统令牌[\s\S]*?\n\}\nhtml\[data-theme=\"light\"\]\{[\s\S]*?\n\}", "", s)
         # 去掉独立打印样式与其内联灰字（本身是白底黑字，不适用于主题）
         s = re.sub(r"<style>body\{font:15px/1\.7 Inter[\s\S]*?</style>", "", s)
         s = re.sub(r'<div class="big">\$\{h\.score[\s\S]*?</div>', "", s)
@@ -87,7 +87,8 @@ class ThemeSwitch(unittest.TestCase):
         self.assertIn("geolook.theme", self.html)
 
     def test_follows_system_preference(self):
-        self.assertIn("prefers-color-scheme: light", self.html)
+        # 默认亮色：仅在系统偏好暗色时切暗，否则保持 light
+        self.assertIn("prefers-color-scheme: dark", self.html)
 
     def test_set_and_get_theme_functions(self):
         self.assertRegex(self.html, r"function\s+getTheme\s*\(")

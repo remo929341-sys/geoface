@@ -20,6 +20,13 @@ import uuid
 from pathlib import Path
 
 import geolib as G
+# 桌面化阶段 3：平台适配（方案 8.1）。软导入——未安装桌面依赖或旧环境也能照常跑，
+# 非 Windows 分支行为保持不变；具体平台分派在各调用点内做。
+try:
+    from core import win_process, worker_protocol
+except Exception:  # noqa: BLE001  适配器缺失不应让既有 CLI/dashboard 起不来
+    win_process = None
+    worker_protocol = None
 
 JOBS_DIR = G.ROOT / ".jobs"
 GEO_PY = G.ROOT / "scripts" / "geo.py"
@@ -141,23 +148,36 @@ def start(slug: str, action: str, params: dict | None = None) -> dict:
         elif v not in (None, "", []):
             cmd += [flag, str(v)]
 
+    # 桌面化阶段 3（方案 8.1）：展示/日志仍按源码形态记录，保证与旧版一致；
+    # 真正执行的 exec_cmd 仅在 frozen 模式下重映射为自身入口（不拼 python.exe+.py）。
+    cmd_display = " ".join(cmd[2:])
+    log_args = " ".join(cmd[3:])
+    exec_cmd = (worker_protocol.remap_for_frozen(cmd)
+                if worker_protocol and worker_protocol.is_frozen() else cmd)
+
     job = {
         "id": uuid.uuid4().hex[:12], "slug": slug, "action": action,
         "label": spec["label"], "status": "running",
         "started_at": G.now_iso(), "finished_at": None, "exit_code": None,
-        "cmd": " ".join(cmd[2:]),
+        "cmd": cmd_display,
     }
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     _write(job)
     logf = _log_path(job["id"]).open("wb")
-    logf.write(f"$ geo {' '.join(cmd[3:])}\n".encode())
+    logf.write(f"$ geo {log_args}\n".encode())
     logf.flush()
 
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
+    popen_kw = dict(stdout=logf, stderr=subprocess.STDOUT, cwd=str(G.ROOT), env=env)
+    if os.name == "nt":
+        # Windows 无 POSIX 进程组：CREATE_NEW_PROCESS_GROUP 让 stop 可按进程树终止。
+        # 不加 CREATE_NO_WINDOW，保留控制台输出便于日志抓取。
+        popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kw["start_new_session"] = True
     try:
-        proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                                cwd=str(G.ROOT), env=env, start_new_session=True)
+        proc = subprocess.Popen(exec_cmd, **popen_kw)
     except Exception as e:  # noqa: BLE001  Popen 挂了不能留下永远 running 的僵尸记录
         logf.close()
         job["status"] = "failed"
@@ -193,7 +213,10 @@ def stop(job_id: str) -> bool:
         proc = _procs.get(job_id)
     if proc:
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            if win_process:
+                win_process.terminate_tree(proc.pid, log=G.info)
+            else:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
         except Exception:  # noqa: BLE001
             proc.terminate()
         return True
@@ -203,7 +226,13 @@ def stop(job_id: str) -> bool:
     if not pid or job.get("status") != "running":
         return False
     try:
-        os.killpg(os.getpgid(pid), signal.SIGTERM)
+        if win_process:
+            ok = win_process.terminate_tree(pid, log=G.info)
+        else:
+            os.killpg(os.getpgid(pid), signal.SIGTERM)
+            ok = True
+        if not ok:
+            return False
     except Exception:  # noqa: BLE001
         return False
     job["status"] = "stopped"  # 本进程没有 waiter，自己回写，免得列表里永远 running
@@ -228,22 +257,18 @@ def reap_orphans() -> int:
         pid = job.get("pid")
         if not pid and time.time() - f.stat().st_mtime < 60:
             continue  # start() 先落 running 再补 pid，毫秒级窗口内别误杀刚启动的 job
-        alive = False
-        if pid:
+        # 桌面化阶段 3（方案 8.1）：PID 存活检查收敛到 win_process 适配器，
+        # 平台分派（POSIX / Windows 差异）在适配器内完成；四分类语义与留痕不变。
+        alive = win_process.pid_alive(pid, log=G.info) if (pid and win_process) else False
+        if pid and not win_process:  # 适配器缺失时的等价内联回退，行为与既有版本一致
             try:
                 os.kill(pid, 0)
                 alive = True
             except ProcessLookupError:
-                # 进程不存在（POSIX ESRCH），允许回收
                 alive = False
             except PermissionError:
-                # 无权检查，保守视为进程仍存在，不回收
                 alive = True
             except OSError as exc:
-                # Windows 平台差异：os.kill(pid, 0) 对无效 PID 抛 WinError 87，
-                # 而非 POSIX 的 ProcessLookupError。仅此情形视作进程不存在、允许回收；
-                # 其他 OSError 不得直接认定进程不存在，记录异常并保守处理（视为存活，不回收），
-                # 避免把权限/资源等系统错误误判为孤儿进程造成误清理。
                 if getattr(exc, "winerror", None) == 87:
                     alive = False
                 else:
