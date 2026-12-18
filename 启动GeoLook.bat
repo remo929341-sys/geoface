@@ -18,7 +18,6 @@ echo   Keep THIS window OPEN. Close it to stop the dashboard.
 echo ==================================================
 echo.
 
-start "" powershell -NoProfile -Command "Start-Sleep -Seconds 3; Start-Process 'http://127.0.0.1:8765/'"
 "C:\Users\Administrator\.workbuddy\binaries\python\envs\default\Scripts\python.exe" scripts\geo.py ui
 echo.
 echo Dashboard stopped.
